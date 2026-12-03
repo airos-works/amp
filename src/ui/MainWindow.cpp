@@ -8,7 +8,8 @@
 #include "SettingsWindow.h"
 #include "Theme.h"
 #include "core/ArtistLinks.h"
-#include "player/SonosOutput.h"
+#include "core/Speakers.h"
+#include "player/RemoteOutput.h"
 #include <Alert.h>
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
@@ -444,6 +445,8 @@ MainWindow::MainWindow(BRect frame)
     fSidebar->Select(fSource.c_str(), 0);
     ReloadContent();
     BMobileKit::PrepareWindow(this, [this](bool mobile) { SetMobile(mobile); });
+    // the speakers are ready in the list by the time it is first opened
+    FindSpeakers();
 }
 
 bool MainWindow::PlayerPageShown() const
@@ -1260,25 +1263,41 @@ void MainWindow::UpdateNowPlaying()
     }
 }
 
-// #pragma mark - Sonos
+// #pragma mark - Speakers
+
+void MainWindow::FindSpeakers()
+{
+    if (fSearchesRunning > 0)
+        return;
+    fSearchesRunning = RemoteOutput::kSourceCount;
+    RemoteOutput::StartDiscovery(BMessenger(this));
+}
+
+std::vector<RemoteDevice> MainWindow::Speakers() const
+{
+    return speakers::Merge(fFound[RemoteOutput::kSourceSonos], fFound[RemoteOutput::kSourceNetwork]);
+}
 
 OutputChoices MainWindow::Choices() const
 {
     OutputChoices choices;
-    choices.devices = fSonosDevices;
-    choices.searching = fSonosSearching;
-    choices.error = fSonosError;
+    choices.devices = Speakers();
+    // "searching" only matters while there is nothing to show yet
+    choices.searching = fSearchesRunning > 0;
+    if (fSearched[0] && fSearched[1] && !fSearchError[0].IsEmpty() && !fSearchError[1].IsEmpty())
+        choices.error = fSearchError[0];
     choices.state = fOutputState;
     choices.uuid = fOutputUuid;
-    // the room playing stays in the list while a new search has not found it (yet)
+    // the speaker playing stays in the list while a new search has not found it (yet)
     if (!fOutputUuid.IsEmpty()) {
         bool listed = false;
-        for (const SonosDevice& device : fSonosDevices)
+        for (const RemoteDevice& device : choices.devices)
             listed = listed || fOutputUuid == device.uuid.c_str();
         if (!listed) {
-            SonosDevice playing;
+            RemoteDevice playing;
             playing.uuid = fOutputUuid.String();
             playing.name = App()->GetPlayer().OutputName();
+            playing.kind = (RemoteDevice::Kind)fOutputKind;
             choices.devices.push_back(playing);
         }
     }
@@ -1304,11 +1323,9 @@ void MainWindow::ShowOutputs(BRect where)
     // the click that took the list away (it closes when another window is clicked)
     if (system_time() - fOutputPickerClosedAt < 300000)
         return;
-    // the rooms are looked for afresh each time; the last ones found show meanwhile
-    if (!fSonosSearching) {
-        fSonosSearching = true;
-        SonosOutput::StartDiscovery(BMessenger(this));
-    }
+    // the speakers found last show at once; a fresh search adds the new ones and takes away
+    // the ones that are gone while the list is open
+    FindSpeakers();
     OutputPicker* picker = new OutputPicker(BMessenger(this), where, fMobile, Choices());
     fOutputPicker = BMessenger(picker);
     picker->Show();
@@ -1317,14 +1334,14 @@ void MainWindow::ShowOutputs(BRect where)
 void MainWindow::ChooseOutput(const BString& uuid)
 {
     Player& player = App()->GetPlayer();
-    // this computer, or the room in use (or connecting) chosen again: play here
+    // this computer, or the speaker in use (or connecting) chosen again: play here
     if (uuid.IsEmpty() || uuid == player.OutputUuid().c_str()) {
-        player.DisconnectSonos();
+        player.DisconnectRemote();
         return;
     }
-    for (const SonosDevice& device : fSonosDevices)
+    for (const RemoteDevice& device : Speakers())
         if (uuid == device.uuid.c_str()) {
-            player.ConnectSonos(device);
+            player.ConnectRemote(device);
             return;
         }
 }
@@ -1334,6 +1351,7 @@ void MainWindow::OutputChanged(BMessage* message)
     OutputState previous = fOutputState;
     fOutputState = (OutputState)message->GetInt32("state", kOutputLocal);
     fOutputUuid = message->GetString("uuid", "");
+    fOutputKind = message->GetInt32("kind", RemoteDevice::kSonos);
     BString name = message->GetString("name", "");
     BString error = message->GetString("error", "");
     float volume = message->GetFloat("volume", 0.8f);
@@ -1349,7 +1367,7 @@ void MainWindow::OutputChanged(BMessage* message)
     ToolbarView::Activity activity;
     activity.id = "sonos";
     activity.kind = ToolbarView::kActivitySonos;
-    activity.detail = "Sonos";
+    activity.detail = speakers::ProtocolName((RemoteDevice::Kind)fOutputKind).c_str();
     switch (fOutputState) {
         case kOutputConnecting:
             activity.headline << "Connecting to " << name << "…";
@@ -1384,7 +1402,7 @@ void MainWindow::OutputChanged(BMessage* message)
                 detail.Capitalize();
                 BString text(activity.headline);
                 text << ".\n\n" << detail << ".";
-                (new BAlert("Sonos", text.String(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
+                (new BAlert(speakers::ProtocolName((RemoteDevice::Kind)fOutputKind).c_str(), text.String(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
                     B_WARNING_ALERT))->Go(nullptr);
             }
             break;
@@ -1416,7 +1434,7 @@ void MainWindow::MessageReceived(BMessage* message)
             fToolbar->SetVolume(volume);
             break;
         }
-        // ---- Sonos
+        // ---- Speakers
         case kMsgShowOutputs:
             ShowOutputs(message->GetRect("where", BRect()));
             break;
@@ -1424,17 +1442,23 @@ void MainWindow::MessageReceived(BMessage* message)
             fOutputPicker = BMessenger();
             fOutputPickerClosedAt = system_time();
             break;
-        case kMsgSonosDevices:
-            fSonosSearching = false;
-            fSonosDevices = SonosOutput::Devices(*message);
-            fSonosError = message->GetString("error", "");
+        case kMsgSpeakersFound: {
+            int32 source = message->GetInt32("source", RemoteOutput::kSourceSonos);
+            if (source < 0 || source >= RemoteOutput::kSourceCount)
+                break;
+            fFound[source] = RemoteOutput::Devices(*message);
+            fSearchError[source] = message->GetString("error", "");
+            fSearched[source] = true;
+            if (fSearchesRunning > 0)
+                fSearchesRunning--;
             UpdateOutputPicker();
             break;
+        }
         case kMsgChooseOutput:
             ChooseOutput(message->GetString("uuid", ""));
             break;
         case kMsgCancelOutput:
-            player.DisconnectSonos();
+            player.DisconnectRemote();
             break;
         case kMsgOutputChanged:
             OutputChanged(message);

@@ -13,6 +13,12 @@ src/core     portable C++17 (no Haiku headers except in Scanner's TagLib use)
   ArtistLinks        an artist's MusicBrainz page: MBIDs seen in lookups or asked by name, cached
   Http               libcurl wrapper
   Sonos              Sonos rooms: SSDP + zone topology discovery, AVTransport/RenderingControl calls
+  Speakers           RemoteDevice (a Sonos room, AirPlay receiver or Cast device); one list from all searches
+  Mdns               mDNS browsing (legacy unicast queries): PTR/SRV/TXT/A answers to services
+  AirPlay            AirPlay 2 sender: transient pairing, encrypted RTSP, ALAC over RTP, timing, resends
+  Cast               Google Cast CASTV2: TLS channel, protobuf framing, receiver and media calls
+  Crypto             OpenSSL wrappers: SRP-6a, HKDF-SHA512, ChaCha20-Poly1305
+  Plist              binary property lists (AirPlay's SETUP bodies)
   MediaServer        HTTP server (byte ranges) for the songs a speaker fetches, published files only
   Queue              play queue with shuffle/repeat
   NetMD              MiniDisc recorder protocol: commands, secure download, title/capacity planning
@@ -24,10 +30,14 @@ src/core     portable C++17 (no Haiku headers except in Scanner's TagLib use)
 src/player   Haiku Media Kit
   AudioOutput        BSoundPlayer + ring buffer + volume
   LocalDecoder       BMediaFile/BMediaTrack decode thread
-  Player             controller: queue, decoder, progress; hands the song to and from a Sonos room
+  Player             controller: queue, decoder, progress; hands the song to and from a speaker
+  RemoteOutput       the interface for a network speaker; device lists, the background searches
   SonosOutput        one Sonos room: its UPnP calls on a worker thread, what it plays, its volume
+  AirPlayOutput      one AirPlay receiver: decodes songs and streams them, gapless
+  CastOutput         one Cast device: its CASTV2 session on a worker thread, WAV copies when needed
+  StereoSource       any local file -> 16-bit stereo (MiniDisc writing, AirPlay); WAV conversion
   NetMDUsb           USB Kit transport and roster for NetMD recorders
-  MiniDiscPcm        any local file -> 44.1 kHz 16-bit big-endian PCM for SP recording
+  MiniDiscPcm        StereoSource -> 44.1 kHz 16-bit big-endian PCM for SP recording
   MiniDisc           MiniDiscManager: recorder state, write and erase jobs on one worker thread
   Rfcomm             user-land RFCOMM (Bluetooth serial port) on a classic L2CAP channel
   LabelPrinter       Niimbot B1 over Rfcomm: search, identify and print jobs on threads
@@ -43,7 +53,7 @@ src/ui       Haiku Interface Kit
   AlbumGridView      album cover grid
   ArtistsView        artist list + header (links to MusicBrainz) + grouped track list
   StatusBarView      +/shuffle/repeat, summary, Write to MiniDisc and Settings buttons
-  OutputPicker       the output button's glyph and spinner, and its list of this computer and the rooms
+  OutputPicker       the output button's glyph and spinner, and its list of this computer and the speakers
   Icons              Font Awesome glyphs: registers the bundled font, draws it centred;
                      the MiniDisc pictures from the resources, scaled and tinted
   SettingsWindow     Library / Artwork tabs
@@ -56,7 +66,7 @@ src/ui       Haiku Interface Kit
 ```
 
 MiniDisc support is described in `MINIDISC.md`, label printing in `LABELS.md`, playback on
-Sonos speakers in `SONOS.md`.
+Sonos speakers in `SONOS.md`, on AirPlay 2 and Google Cast devices in `SPEAKERS.md`.
 
 The column header is deliberately *not* part of the scrolled table: `TrackHeaderView` is a
 sibling of the `BScrollView`, so scrolling blits only the rows while the header is painted once

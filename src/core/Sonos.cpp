@@ -236,9 +236,9 @@ std::string TrackMetadata(const std::string& uri, const std::string& mimeType, c
     return didl;
 }
 
-std::vector<SonosDevice> ParseZoneGroupState(const std::string& state)
+std::vector<RemoteDevice> ParseZoneGroupState(const std::string& state)
 {
-    std::vector<SonosDevice> devices;
+    std::vector<RemoteDevice> devices;
     struct Member {
         std::string uuid, name, host;
         int port = 1400;
@@ -252,7 +252,7 @@ std::vector<SonosDevice> ParseZoneGroupState(const std::string& state)
                 lead = &member;
         if (lead) {
             for (const Member& member : members) {
-                SonosDevice device;
+                RemoteDevice device;
                 device.uuid = member.uuid;
                 device.name = member.name;
                 device.host = member.host;
@@ -293,15 +293,15 @@ std::vector<SonosDevice> ParseZoneGroupState(const std::string& state)
         }
     }
     finishGroup();
-    std::sort(devices.begin(), devices.end(), [](const SonosDevice& a, const SonosDevice& b) {
+    std::sort(devices.begin(), devices.end(), [](const RemoteDevice& a, const RemoteDevice& b) {
         return a.name != b.name ? a.name < b.name : a.uuid < b.uuid;
     });
     return devices;
 }
 
-std::vector<SonosDevice> Discover(int waitMs, std::string* error)
+std::vector<RemoteDevice> Discover(int waitMs, std::string* error)
 {
-    std::vector<SonosDevice> devices;
+    std::vector<RemoteDevice> devices;
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (sock < 0) {
         if (error)

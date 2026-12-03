@@ -39,7 +39,7 @@ struct Command {
 };
 
 struct SonosOutput::Shared {
-    SonosDevice device;
+    RemoteDevice device;
     std::shared_ptr<MediaServer> server;
     BMessenger control;
     int32 session = 0;
@@ -61,9 +61,9 @@ struct SonosOutput::Shared {
     std::atomic<int64_t> positionAt{0};        // when positionMs was true
     std::atomic<bool> playing{false};
 
-    void Post(SonosEvent event, BMessage& message)
+    void Post(RemoteEvent event, BMessage& message)
     {
-        message.what = kMsgSonosEvent;
+        message.what = kMsgRemoteEvent;
         message.AddInt32("event", event);
         message.AddInt32("session", session);
         control.SendMessage(&message);
@@ -98,9 +98,9 @@ struct SonosOutput::Shared {
     }
 };
 
-SonosOutput::SonosOutput(const SonosDevice& device, const std::shared_ptr<MediaServer>& server,
+SonosOutput::SonosOutput(const RemoteDevice& device, const std::shared_ptr<MediaServer>& server,
     const BMessenger& control, int32 session)
-    : fDevice(device), fSession(session), fShared(std::make_shared<Shared>())
+    : RemoteOutput(device, session), fShared(std::make_shared<Shared>())
 {
     fShared->device = device;
     fShared->server = server;
@@ -225,7 +225,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
     auto fail = [&](const std::string& error) {
         BMessage message;
         message.AddString("error", error.c_str());
-        s->Post(kSonosFailed, message);
+        s->Post(kRemoteFailed, message);
         connected = loaded = false;
     };
     // an unanswered call means the room is gone; a refused one is only reported
@@ -237,7 +237,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
         else {
             BMessage message;
             message.AddString("error", (std::string(what) + ": " + result.error).c_str());
-            s->Post(kSonosError, message);
+            s->Post(kRemoteError, message);
         }
         return false;
     };
@@ -289,7 +289,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
                     nextVolume = NowMs() + kVolumeInterval;
                     BMessage message;
                     message.AddFloat("volume", value / 100.0f);
-                    s->Post(kSonosReady, message);
+                    s->Post(kRemoteReady, message);
                     break;
                 }
                 case Command::kLoad: {
@@ -339,7 +339,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
                         s->SetPosition(command.ms, command.play);
                         nextPoll = NowMs() + kPollInterval;
                     }
-                    s->Post(kSonosLoaded, message);
+                    s->Post(kRemoteLoaded, message);
                     break;
                 }
                 case Command::kPlay:
@@ -385,7 +385,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
                 s->volume = value;
                 BMessage message;
                 message.AddFloat("volume", value / 100.0f);
-                s->Post(kSonosVolume, message);
+                s->Post(kRemoteVolume, message);
             }
         }
         if (!loaded || now < nextPoll)
@@ -418,7 +418,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
             BMessage message;
             message.AddInt32("generation", generation);
             message.AddInt32("state", kStopped);
-            s->Post(kSonosTransport, message);
+            s->Post(kRemoteTransport, message);
             continue;
         }
         if (info.state == "STOPPED") {
@@ -446,7 +446,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
                 message.AddBool("initial", false);
                 message.AddBool("ok", false);
                 message.AddString("error", "the speaker could not play it");
-                s->Post(kSonosLoaded, message);
+                s->Post(kRemoteLoaded, message);
             } else if (watched && wantPlaying && !seenPlaying) {
                 s->SetPosition(s->Position(), true);    // still starting
             } else if (!wantPlaying) {
@@ -461,7 +461,7 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
                 BMessage message;
                 message.AddInt32("generation", generation);
                 message.AddInt32("state", kStopped);
-                s->Post(kSonosTransport, message);
+                s->Post(kRemoteTransport, message);
             }
             continue;
         }
@@ -487,75 +487,9 @@ void SonosOutput::Run(std::shared_ptr<Shared> s)
             BMessage message;
             message.AddInt32("generation", generation);
             message.AddInt32("state", state);
-            s->Post(kSonosTransport, message);
+            s->Post(kRemoteTransport, message);
         }
     }
-}
-
-void SonosOutput::AddDevice(BMessage& message, const SonosDevice& device)
-{
-    message.AddString("uuid", device.uuid.c_str());
-    message.AddString("name", device.name.c_str());
-    message.AddString("host", device.host.c_str());
-    message.AddInt32("port", device.port);
-    message.AddString("coordinator_uuid", device.coordinatorUuid.c_str());
-    message.AddString("coordinator_host", device.coordinatorHost.c_str());
-    message.AddInt32("coordinator_port", device.coordinatorPort);
-}
-
-std::vector<SonosDevice> SonosOutput::Devices(const BMessage& message)
-{
-    std::vector<SonosDevice> devices;
-    const char* uuid;
-    for (int32 i = 0; message.FindString("uuid", i, &uuid) == B_OK; i++) {
-        SonosDevice device;
-        device.uuid = uuid;
-        device.name = message.GetString("name", i, "");
-        device.host = message.GetString("host", i, "");
-        device.port = message.GetInt32("port", i, 1400);
-        device.coordinatorUuid = message.GetString("coordinator_uuid", i, "");
-        device.coordinatorHost = message.GetString("coordinator_host", i, "");
-        device.coordinatorPort = message.GetInt32("coordinator_port", i, 1400);
-        devices.push_back(device);
-    }
-    return devices;
-}
-
-void SonosOutput::StartDiscovery(const BMessenger& target)
-{
-    std::thread([target] {
-        std::string error;
-        std::vector<SonosDevice> devices = sonos::Discover(1500, &error);
-        // AMP_SONOS_EXTRA="Name=host[;Name=host]" adds rooms the search does not find: a test
-        // without speakers (an address nobody answers at shows connecting and failing)
-        if (const char* extra = getenv("AMP_SONOS_EXTRA")) {
-            std::string list = extra;
-            size_t start = 0;
-            while (start < list.size()) {
-                size_t end = list.find(';', start);
-                std::string entry = list.substr(start, end == std::string::npos ? std::string::npos : end - start);
-                size_t equals = entry.find('=');
-                if (equals != std::string::npos) {
-                    SonosDevice device;
-                    device.name = entry.substr(0, equals);
-                    device.host = device.coordinatorHost = entry.substr(equals + 1);
-                    device.uuid = device.coordinatorUuid = "AMP_TEST_" + device.host;
-                    devices.push_back(device);
-                }
-                if (end == std::string::npos)
-                    break;
-                start = end + 1;
-            }
-            if (!devices.empty())
-                error.clear();
-        }
-        BMessage message(kMsgSonosDevices);
-        for (const SonosDevice& device : devices)
-            AddDevice(message, device);
-        if (!error.empty())
-            message.AddString("error", error.c_str());
-        target.SendMessage(&message);
-    }).detach();
 }
 
 } // namespace amp

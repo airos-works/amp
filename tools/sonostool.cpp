@@ -13,11 +13,11 @@
 
 using namespace amp;
 
-static bool FindRoom(const char* name, SonosDevice& device)
+static bool FindRoom(const char* name, RemoteDevice& device)
 {
     std::string error;
-    std::vector<SonosDevice> devices = sonos::Discover(1500, &error);
-    for (const SonosDevice& candidate : devices)
+    std::vector<RemoteDevice> devices = sonos::Discover(1500, &error);
+    for (const RemoteDevice& candidate : devices)
         if (strcasecmp(candidate.name.c_str(), name) == 0) {
             device = candidate;
             return true;
@@ -37,17 +37,17 @@ int main(int argc, char** argv)
     std::string command = argv[1];
     if (command == "list") {
         std::string error;
-        std::vector<SonosDevice> devices = sonos::Discover(1500, &error);
+        std::vector<RemoteDevice> devices = sonos::Discover(1500, &error);
         if (!error.empty())
             fprintf(stderr, "error: %s\n", error.c_str());
-        for (const SonosDevice& device : devices)
+        for (const RemoteDevice& device : devices)
             printf("%-24s %s %s:%d  coordinator %s %s\n", device.name.c_str(), device.uuid.c_str(),
                 device.host.c_str(), device.port, device.coordinatorUuid.c_str(), device.coordinatorHost.c_str());
         return devices.empty() ? 1 : 0;
     }
     if (argc < 3)
         return 2;
-    SonosDevice device;
+    RemoteDevice device;
     if (!FindRoom(argv[2], device))
         return 1;
     sonos::Client transport(device.coordinatorHost, device.coordinatorPort);

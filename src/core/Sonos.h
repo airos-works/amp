@@ -2,34 +2,22 @@
 // topology) and the UPnP calls Amp plays through (AVTransport, RenderingControl).
 // Portable C++ over POSIX sockets and libcurl; no Haiku headers.
 #pragma once
+#include "Speakers.h"
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace amp {
 
-// A room as the Sonos app lists it. Bonded speakers (a sub, surrounds, the other half of a
-// stereo pair) are part of their room and not listed. A room grouped with others plays
-// what its group's coordinator plays, so the transport goes to the coordinator.
-struct SonosDevice {
-    std::string uuid;              // RINCON_...
-    std::string name;              // the room
-    std::string host;              // the room's own player: its volume
-    int port = 1400;
-    std::string coordinatorUuid;
-    std::string coordinatorHost;   // where the transport calls go
-    int coordinatorPort = 1400;
-};
-
 namespace sonos {
 
 // Asks the network for Sonos players and returns the household's rooms, sorted by name.
 // Takes about `waitMs`. An empty list and `error` set when the search itself failed.
-std::vector<SonosDevice> Discover(int waitMs, std::string* error = nullptr);
+std::vector<RemoteDevice> Discover(int waitMs, std::string* error = nullptr);
 
 // The rooms in a ZoneGroupTopology GetZoneGroupState answer (`state` unescaped once:
 // the <ZoneGroupState> document itself). Public for the tests.
-std::vector<SonosDevice> ParseZoneGroupState(const std::string& state);
+std::vector<RemoteDevice> ParseZoneGroupState(const std::string& state);
 
 // A SOAP call's outcome: `ok`, or the reason. `unreachable` when the speaker did not answer
 // at all (as opposed to refusing the call, which carries a UPnP error code).

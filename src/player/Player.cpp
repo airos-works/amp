@@ -76,6 +76,7 @@ void Player::PostOutput(const std::string& error, const std::string& left)
     message.AddInt32("state", fOutputState);
     message.AddString("uuid", fRemote ? fRemote->Device().uuid.c_str() : "");
     message.AddString("name", fRemote ? fRemote->Device().name.c_str() : left.c_str());
+    message.AddInt32("kind", fRemote ? fRemote->Device().kind : fLastKind);
     message.AddFloat("volume", OutputVolume());
     if (!error.empty())
         message.AddString("error", error.c_str());
@@ -354,7 +355,7 @@ int64_t Player::PositionMs()
     return fDecoder.PositionMs();
 }
 
-// #pragma mark - Sonos
+// #pragma mark - Speakers
 
 std::string Player::OutputUuid()
 {
@@ -368,7 +369,7 @@ std::string Player::OutputName()
     return fRemote ? fRemote->Device().name : std::string();
 }
 
-void Player::ConnectSonos(const SonosDevice& device)
+void Player::ConnectRemote(const RemoteDevice& device)
 {
     std::lock_guard<std::recursive_mutex> lock(fMutex);
     if (fRemote) {
@@ -380,18 +381,19 @@ void Player::ConnectSonos(const SonosDevice& device)
     if (!fServer)
         fServer = std::make_shared<MediaServer>();
     std::string error;
-    if (!fServer->Start(error)) {
+    // an AirPlay receiver is sent the sound; the others fetch the songs from Amp
+    if (device.kind != RemoteDevice::kAirPlay && !fServer->Start(error)) {
         PostError("Cannot share songs with " + device.name + ": " + error);
         return;
     }
-    fRemote.reset(new SonosOutput(device, fServer, fControl, ++fSession));
+    fRemote = RemoteOutput::Create(device, fServer, fControl, ++fSession);
     fRemoteActive = false;
     fOutputState = kOutputConnecting;
     PostOutput();
     fRemote->Connect();
 }
 
-void Player::DisconnectSonos()
+void Player::DisconnectRemote()
 {
     std::lock_guard<std::recursive_mutex> lock(fMutex);
     DisconnectLocked(true, std::string());
@@ -403,6 +405,7 @@ void Player::DisconnectLocked(bool resume, const std::string& error)
         return;
     bool wasActive = fRemoteActive;
     std::string left = fRemote->Device().name;
+    fLastKind = fRemote->Device().kind;
     int64_t position = wasActive ? fRemote->PositionMs() : 0;
     PlayerState state = fState;
     // the room stops when we leave it on purpose; a room that is gone cannot be told
@@ -428,14 +431,14 @@ void Player::DisconnectLocked(bool resume, const std::string& error)
     PostOutput(error, left);
 }
 
-void Player::HandleSonosEvent(BMessage* message)
+void Player::HandleRemoteEvent(BMessage* message)
 {
     std::lock_guard<std::recursive_mutex> lock(fMutex);
     if (!fRemote || message->GetInt32("session", -1) != fRemote->Session())
         return; // a room we have left
     std::string name = fRemote->Device().name;
     switch (message->GetInt32("event", -1)) {
-        case kSonosReady: {
+        case kRemoteReady: {
             // the room answered: the song moves over from where it is here
             int64_t track = fCurrentTrack;
             PlayerState state = fState;
@@ -450,7 +453,7 @@ void Player::HandleSonosEvent(BMessage* message)
             }
             break;
         }
-        case kSonosLoaded: {
+        case kRemoteLoaded: {
             int32 generation = message->GetInt32("generation", -1);
             if (message->GetBool("initial", false) && fOutputState == kOutputConnecting) {
                 fOutputState = kOutputRemote;
@@ -475,15 +478,15 @@ void Player::HandleSonosEvent(BMessage* message)
             }
             break;
         }
-        case kSonosFailed: {
+        case kRemoteFailed: {
             std::string error = message->GetString("error", "no answer");
             PostError((fOutputState == kOutputConnecting ? "Cannot connect to " : "Lost the connection to ")
                 + name + ": " + error);
             DisconnectLocked(true, error);
             break;
         }
-        case kSonosTransport: {
-            // paused, resumed or taken over from the Sonos app; our own commands echo back
+        case kRemoteTransport: {
+            // paused, resumed or taken over from the speaker's own app; our own commands echo back
             // a little late and are not news (a stop never echoes one: the room has let go)
             if (message->GetInt32("generation", -1) != fGeneration)
                 break;
@@ -494,10 +497,10 @@ void Player::HandleSonosEvent(BMessage* message)
                 SetState(state);
             break;
         }
-        case kSonosVolume:
+        case kRemoteVolume:
             PostOutput();
             break;
-        case kSonosError:
+        case kRemoteError:
             PostError(name + ": " + message->GetString("error", ""));
             break;
     }

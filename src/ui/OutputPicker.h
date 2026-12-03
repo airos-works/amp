@@ -1,8 +1,9 @@
 // Where the sound goes: the output button's glyph (after iTunes' AirPlay button, blue while
 // a speaker plays), the spinner shown while one connects, and the picker that lists this
-// computer and the Sonos rooms with a check mark on the one playing.
+// computer and the speakers (Sonos rooms, AirPlay receivers, Cast devices) with a check mark
+// on the one playing.
 #pragma once
-#include "core/Sonos.h"
+#include "core/Speakers.h"
 #include "player/Messages.h"
 #include <Messenger.h>
 #include <String.h>
@@ -16,7 +17,7 @@ namespace output {
 rgb_color ActiveColor();
 // A screen with a triangle below it, filling the square centred in `rect`.
 void DrawGlyph(BView* view, BRect rect, rgb_color color);
-// A Sonos speaker: a cabinet with a woofer.
+// A speaker: a cabinet with a woofer.
 void DrawSpeaker(BView* view, BRect rect, rgb_color color);
 // Twelve spokes fading round from `phase` (0..11): something is on its way.
 void DrawSpinner(BView* view, BRect rect, int phase, rgb_color color);
@@ -25,7 +26,7 @@ const bigtime_t kSpinnerFrame = 80000;
 
 // What the picker shows; the window keeps one and sends it on every change.
 struct OutputChoices {
-    std::vector<SonosDevice> devices;
+    std::vector<RemoteDevice> devices;
     bool searching = false;
     BString error;                  // the last search failed
     OutputState state = kOutputLocal;

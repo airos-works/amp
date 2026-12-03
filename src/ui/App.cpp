@@ -198,8 +198,8 @@ void AmpApp::MessageReceived(BMessage* message)
         case kMsgMediaKey:
             HandleMediaKey(message);
             break;
-        case kMsgSonosEvent:
-            fPlayer->HandleSonosEvent(message);
+        case kMsgRemoteEvent:
+            fPlayer->HandleRemoteEvent(message);
             break;
         default:
             BApplication::MessageReceived(message);

@@ -10,9 +10,11 @@ the song has ended.
   metal button at the right end of the top bar in the touch view (iPad Music has it there).
   Its glyph is a screen with a triangle (iTunes' AirPlay button); grey for this computer,
   a spinner while a room connects, blue while one plays.
-- A press opens a list: **This Computer**, then the rooms. The rooms are searched for afresh
-  each time the list opens; the ones found last time show meanwhile, with "Looking for Sonos
-  speakers…" and a spinner below them. The output in use carries a blue check mark, a room
+- A press opens a list: **This Computer**, then the rooms and the other network speakers
+  (AirPlay 2 and Google Cast, see `SPEAKERS.md`). The speakers are searched for in the
+  background when Amp starts and again each time the list opens; what the last search found
+  shows at once and the list changes in place when the new search answers. "Looking for
+  speakers…" and a spinner show only while the list is empty. The output in use carries a blue check mark, a room
   that is connecting a spinner. The list closes after a choice, on a press anywhere else, on
   Escape or on a second press of the button.
 - Choosing a room: this computer plays on until the room answers, then the song carries on in
@@ -49,12 +51,12 @@ the song has ended.
   generation); a song asked to play that never plays within six seconds is reported as one
   the room cannot play, and the player skips it. Three unanswered looks in a row end the
   connection. Volume changes from a drag are sent as one.
-- `Player` hands the song over: `ConnectSonos` starts a worker; when the room has answered
-  (`kSonosReady`) the local decoder stops and the song is loaded in the room at the local
-  position. `DisconnectSonos` releases the worker (it stops the room on its own thread) and
-  opens the song locally at the room's position. Everything the worker learns reaches the
-  player as `kMsgSonosEvent` through the application looper; the window hears of each step
-  as `kMsgOutputChanged`.
+- `Player` hands the song over: `ConnectRemote` starts a worker (`SonosOutput` is one of the
+  `RemoteOutput`s, see `SPEAKERS.md`); when the room has answered (`kRemoteReady`) the local
+  decoder stops and the song is loaded in the room at the local position. `DisconnectRemote`
+  releases the worker (it stops the room on its own thread) and opens the song locally at
+  the room's position. Everything the worker learns reaches the player as `kMsgRemoteEvent`
+  through the application looper; the window hears of each step as `kMsgOutputChanged`.
 
 ## Testing
 

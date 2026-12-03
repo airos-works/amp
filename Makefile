@@ -1,5 +1,5 @@
 # Native Haiku build; needs the development tools bundled with Haiku plus
-# curl_devel, sqlite_devel and taglib2_devel (pkgman install ...).
+# curl_devel, openssl3_devel, sqlite_devel and taglib2_devel (pkgman install ...).
 .DEFAULT_GOAL := all
 CXX ?= g++
 BUILD ?= build-haiku
@@ -12,9 +12,9 @@ UI = $(wildcard src/ui/*.cpp) src/main.cpp
 CORE_OBJ = $(CORE:%.cpp=$(BUILD)/%.o)
 PLAYER_OBJ = $(PLAYER:%.cpp=$(BUILD)/%.o)
 UI_OBJ = $(UI:%.cpp=$(BUILD)/%.o)
-CORE_LIBS = -lcurl -lsqlite3 -ltag -lnetwork -lpthread
+CORE_LIBS = -lcurl -lssl -lcrypto -lsqlite3 -ltag -lnetwork -lpthread
 LIBS = -lbe -lmedia -ldevice -ltranslation -ltracker -llocalestub -lbluetooth $(CORE_LIBS)
-.PHONY: all core player package clean icon check mdtool scantool labeltool sonostool
+.PHONY: all core player package clean icon check mdtool scantool labeltool sonostool speakertool
 # The Quick Look add-on (src/quicklook): the local decoder and the output built again as
 # position independent code for air/OS's quick_look_server. Needs the Quick Look headers and
 # libquicklook; an SDK without them leaves it out. QUICKLOOK=1 forces it, with
@@ -68,6 +68,10 @@ $(BUILD)/labeltool: $(CORE_OBJ) $(BUILD)/src/player/Rfcomm.o $(BUILD)/src/player
 sonostool: $(BUILD)/sonostool
 $(BUILD)/sonostool: $(CORE_OBJ) $(BUILD)/tools/sonostool.o
 	$(CXX) -o $@ $^ $(CORE_LIBS)
+# AirPlay and Google Cast without the application: list every speaker, play on one
+speakertool: $(BUILD)/speakertool
+$(BUILD)/speakertool: $(CORE_OBJ) $(BUILD)/tools/speakertool.o
+	$(CXX) -o $@ $^ $(CORE_LIBS)
 # times the library scanner on real folders, with a scratch library
 scantool: $(BUILD)/scantool
 $(BUILD)/scantool: $(CORE_OBJ) $(BUILD)/tools/scantool.o
@@ -79,5 +83,5 @@ package: all
 	bash tools/package-haiku.sh
 clean:
 	rm -rf $(BUILD)
--include $(CORE_OBJ:.o=.d) $(PLAYER_OBJ:.o=.d) $(UI_OBJ:.o=.d) $(BUILD)/tests/CoreTests.d $(BUILD)/tools/mdtool.d $(BUILD)/tools/scantool.d $(BUILD)/tools/labeltool.d $(BUILD)/tools/sonostool.d
+-include $(CORE_OBJ:.o=.d) $(PLAYER_OBJ:.o=.d) $(UI_OBJ:.o=.d) $(BUILD)/tests/CoreTests.d $(BUILD)/tools/mdtool.d $(BUILD)/tools/scantool.d $(BUILD)/tools/labeltool.d $(BUILD)/tools/sonostool.d $(BUILD)/tools/speakertool.d
 player: $(PLAYER_OBJ)

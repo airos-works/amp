@@ -85,19 +85,25 @@ private:
     void ClearMiniDiscStatus(bigtime_t after);
     // Print Label…: an album's, a playlist's or the MiniDisc's label (MainWindowLabel.cpp)
     void OpenLabelWindow(BMessage* request);
-    // Sonos: the output button's list, the rooms found and where the sound goes
+    // Speakers: the output button's list, the speakers found and where the sound goes. They
+    // are looked for in the background from the start, and again whenever the list opens.
     void ShowOutputs(BRect where);
+    void FindSpeakers();
     void ChooseOutput(const BString& uuid);
     void OutputChanged(BMessage* message);
+    std::vector<RemoteDevice> Speakers() const;
     OutputChoices Choices() const;
     void UpdateOutputPicker();
-    std::vector<SonosDevice> fSonosDevices;
-    bool fSonosSearching = false;
-    BString fSonosError;
+    // what each search (RemoteOutput::kSource...) found last, and why it failed
+    std::vector<RemoteDevice> fFound[2];
+    BString fSearchError[2];
+    bool fSearched[2] = {false, false};
+    int32 fSearchesRunning = 0;
     BMessenger fOutputPicker;
     bigtime_t fOutputPickerClosedAt = 0;
     OutputState fOutputState = kOutputLocal;
     BString fOutputUuid;
+    int32 fOutputKind = 0;          // RemoteDevice::Kind of the speaker in use (or left last)
     MobileOutputButton* fMobileOutput;
     // the library scan as a page of the display
     void LibraryScanProgress(const BString& text, bool done, int processed, int total);

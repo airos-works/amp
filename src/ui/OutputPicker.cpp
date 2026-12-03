@@ -1,7 +1,8 @@
 #include "OutputPicker.h"
 #include "Icons.h"
 #include "Theme.h"
-#include "player/SonosOutput.h"
+#include "core/Speakers.h"
+#include "player/RemoteOutput.h"
 #include <MessageRunner.h>
 #include <Screen.h>
 #include <Shape.h>
@@ -89,8 +90,8 @@ namespace {
 const uint32 kMsgSpin = 'opsp';
 }
 
-// The rows: this computer, then the rooms; a line below them while searching or when
-// nothing was found.
+// The rows: this computer, then the speakers, each with what it is on the right; a line
+// below them while the first search runs, or when nothing was found.
 class OutputPicker::ListView : public BView {
 public:
     ListView(const BMessenger& owner, bool touch)
@@ -126,16 +127,21 @@ public:
     }
 
     int32 RowCount() const { return 1 + (int32)fChoices.devices.size(); }
-    bool HasFooter() const { return fChoices.searching || fChoices.devices.empty(); }
+    // the speakers found last show while a new search runs: the line is for an empty list
+    bool HasFooter() const { return fChoices.devices.empty(); }
     float Padding() const { return fTouch ? 6 : 4; }
 
     BSize ContentSize()
     {
-        float width = fFont.StringWidth("This Computer");
-        for (const SonosDevice& device : fChoices.devices)
-            width = std::max(width, fFont.StringWidth(device.name.c_str()));
         BFont small(fFont);
         small.SetSize(fFont.Size() * 0.9f);
+        float width = fFont.StringWidth("This Computer");
+        for (const RemoteDevice& device : fChoices.devices) {
+            BFont bold(fFont);
+            bold.SetFace(B_BOLD_FACE);
+            width = std::max(width, bold.StringWidth(device.name.c_str()) + 16
+                + small.StringWidth(speakers::KindLabel(device).c_str()));
+        }
         float footer = small.StringWidth(FooterText().String()) + fRowHeight * 0.8f;
         width = std::max(width + fRowHeight * 2.2f, footer + 24);
         width = std::max(width, fTouch ? be_plain_font->Size() * 22 : 230.0f);
@@ -247,15 +253,15 @@ private:
     BString FooterText() const
     {
         if (fChoices.searching)
-            return "Looking for Sonos speakers…";
+            return "Looking for speakers…";
         if (!fChoices.error.IsEmpty())
-            return BString("No Sonos speakers: ") << fChoices.error;
-        return "No Sonos speakers found";
+            return BString("No speakers: ") << fChoices.error;
+        return "No speakers found";
     }
 
     bool Spinning() const
     {
-        return fChoices.searching || fChoices.state == kOutputConnecting;
+        return (fChoices.searching && HasFooter()) || fChoices.state == kOutputConnecting;
     }
 
     void UpdateSpin()
@@ -283,7 +289,7 @@ private:
             SetHighColor(colors.listGrid);
             StrokeLine(BPoint(row.left + 8, row.bottom + 1), BPoint(row.right - 8, row.bottom + 1));
         }
-        const SonosDevice* device = index > 0 ? &fChoices.devices[index - 1] : nullptr;
+        const RemoteDevice* device = index > 0 ? &fChoices.devices[index - 1] : nullptr;
         bool connecting = device && fChoices.state == kOutputConnecting && fChoices.uuid == device->uuid.c_str();
         bool active = device ? (fChoices.state == kOutputRemote && fChoices.uuid == device->uuid.c_str())
             : fChoices.state == kOutputLocal;
@@ -302,13 +308,26 @@ private:
             output::DrawSpinner(this, right, fPhase, hot ? text : colors.listSecondaryText);
         else if (active)
             icons::Draw(this, icons::kCheck, right, accessory * 0.8f, hot ? text : output::ActiveColor());
+        float nameRight = right.left - 8;
+        if (device) {
+            // what it is, to tell a Sonos room from a HomePod of the same name
+            BFont small(fFont);
+            small.SetSize(fFont.Size() * 0.9f);
+            SetFont(&small);
+            BString label = speakers::KindLabel(*device).c_str();
+            float labelWidth = std::min(small.StringWidth(label.String()), (right.left - iconRect.right) * 0.45f);
+            SetHighColor(hot ? text : colors.listSecondaryText);
+            DrawTruncated(this, label.String(), BRect(nameRight - labelWidth, row.top, nameRight, row.bottom),
+                B_ALIGN_RIGHT, 0);
+            nameRight -= labelWidth + 12;
+        }
         BFont font(fFont);
         if (active)
             font.SetFace(B_BOLD_FACE);
         SetFont(&font);
         SetHighColor(text);
         DrawTruncated(this, device ? device->name.c_str() : "This Computer",
-            BRect(iconRect.right + 10, row.top, right.left - 8, row.bottom), B_ALIGN_LEFT, 0);
+            BRect(iconRect.right + 10, row.top, nameRight, row.bottom), B_ALIGN_LEFT, 0);
         SetFont(&fFont);
     }
 
@@ -385,8 +404,8 @@ void OutputPicker::MessageReceived(BMessage* message)
 void OutputPicker::Archive(const OutputChoices& choices, BMessage& message)
 {
     message.what = kMsgOutputChoices;
-    for (const SonosDevice& device : choices.devices)
-        SonosOutput::AddDevice(message, device);
+    for (const RemoteDevice& device : choices.devices)
+        RemoteOutput::AddDevice(message, device);
     message.AddBool("searching", choices.searching);
     message.AddString("error", choices.error);
     message.AddInt32("state", choices.state);
@@ -396,7 +415,7 @@ void OutputPicker::Archive(const OutputChoices& choices, BMessage& message)
 OutputChoices OutputPicker::Unarchive(const BMessage& message)
 {
     OutputChoices choices;
-    choices.devices = SonosOutput::Devices(message);
+    choices.devices = RemoteOutput::Devices(message);
     choices.searching = message.GetBool("searching", false);
     choices.error = message.GetString("error", "");
     choices.state = (OutputState)message.GetInt32("state", kOutputLocal);

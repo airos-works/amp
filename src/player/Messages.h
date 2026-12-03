@@ -10,9 +10,10 @@ enum {
     kMsgPlayerProgress = 'plpr',      // "position" int64 ms, "duration" int64 ms
     kMsgPlayerError = 'pler',         // "error" string
     kMsgTrackFinished = 'trfn',       // player -> app: "generation" int32
-    // Sonos (player/SonosOutput)
-    kMsgSonosEvent = 'snev',          // the room's worker -> app -> Player: "event" (SonosEvent), "session"
-    kMsgSonosDevices = 'sndv',        // discovery -> window: one "uuid", "name", "host", ... per room,
+    // Speakers: Sonos, AirPlay, Google Cast (player/RemoteOutput)
+    kMsgRemoteEvent = 'snev',         // a speaker's worker -> app -> Player: "event" (RemoteEvent), "session"
+    kMsgSpeakersFound = 'sndv',       // discovery -> window: "source" int32 (RemoteOutput::kSource...),
+                                      // one "uuid", "name", "host", ... per speaker (RemoteOutput::AddDevice),
                                       // "error" string when the search failed
     kMsgOutputChanged = 'outc',       // player -> UI: where the sound goes changed: "state" int32
                                       // (OutputState), "uuid", "name" string, "volume" float
@@ -78,7 +79,7 @@ enum {
 };
 
 enum PlayerState { kStopped = 0, kPlaying = 1, kPaused = 2 };
-// Where the sound goes: this computer, a Sonos room being connected, or that room.
+// Where the sound goes: this computer, a speaker being connected, or that speaker.
 enum OutputState { kOutputLocal = 0, kOutputConnecting = 1, kOutputRemote = 2 };
 
 } // namespace amp

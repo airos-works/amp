@@ -4,6 +4,12 @@
 #include "core/Http.h"
 #include "core/MediaServer.h"
 #include "core/Sonos.h"
+#include "core/AirPlay.h"
+#include "core/Cast.h"
+#include "core/Crypto.h"
+#include "core/Mdns.h"
+#include "core/Plist.h"
+#include "core/Speakers.h"
 #include "core/Des.h"
 #include "core/ImageCache.h"
 #include "core/Library.h"
@@ -21,6 +27,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <sqlite3.h>
 #include <string>
 #include <sys/stat.h>
@@ -779,7 +786,7 @@ void TestSonos()
         "<ZoneGroupMember UUID=\"RINCON_B\" Location=\"http://10.0.0.10:1400/xml/device_description.xml\" "
         "ZoneName=\"BRIDGE\" IsZoneBridge=\"1\"/></ZoneGroup>"
         "</ZoneGroups></ZoneGroupState>";
-    std::vector<SonosDevice> rooms = sonos::ParseZoneGroupState(state);
+    std::vector<RemoteDevice> rooms = sonos::ParseZoneGroupState(state);
     CHECK(rooms.size() == 3);
     if (rooms.size() == 3) {
         CHECK(rooms[0].name == "Dining" && rooms[0].host == "10.0.0.8" && rooms[0].port == 1401);
@@ -805,6 +812,312 @@ void TestSonos()
     CHECK(didl.find("<dc:creator>&lt;Band&gt;</dc:creator>") != std::string::npos);
     CHECK(didl.find("protocolInfo=\"http-get:*:audio/flac:*\" duration=\"0:02:05\"") != std::string::npos);
     CHECK(didl.find("upnp:album") == std::string::npos);
+}
+
+// an mDNS answer as a responder sends it, names compressed after their first mention
+struct DnsWriter {
+    std::vector<uint8_t> out = {0, 0, 0x84, 0x00, 0, 0, 0, 0, 0, 0, 0, 0};
+    int answers = 0;
+    std::map<std::string, size_t> names;
+
+    void Name(const std::string& name)
+    {
+        // labels until a known suffix, then a pointer to it
+        size_t start = 0;
+        while (start < name.size()) {
+            std::string rest = name.substr(start);
+            if (names.count(rest)) {
+                out.push_back((uint8_t)(0xC0 | names[rest] >> 8));
+                out.push_back((uint8_t)names[rest]);
+                return;
+            }
+            names[rest] = out.size();
+            // the instance label "Lounge Room (2)" has spaces, never dots in these tests
+            size_t dot = name.find('.', start);
+            size_t end = dot == std::string::npos ? name.size() : dot;
+            out.push_back((uint8_t)(end - start));
+            out.insert(out.end(), name.begin() + start, name.begin() + end);
+            start = end + 1;
+            if (dot == std::string::npos)
+                break;
+        }
+        out.push_back(0);
+    }
+    size_t Record(const std::string& name, int type)
+    {
+        Name(name);
+        uint8_t fixed[] = {(uint8_t)(type >> 8), (uint8_t)type, 0x80, 0x01, 0, 0, 0x11, 0x94, 0, 0};
+        out.insert(out.end(), fixed, fixed + sizeof(fixed));
+        answers++;
+        out[7] = (uint8_t)answers;
+        return out.size();   // where the data starts
+    }
+    void Finish(size_t start)
+    {
+        size_t length = out.size() - start;
+        out[start - 2] = (uint8_t)(length >> 8);
+        out[start - 1] = (uint8_t)length;
+    }
+    void Ptr(const std::string& type, const std::string& instance)
+    {
+        size_t start = Record(type, 12);
+        Name(instance);
+        Finish(start);
+    }
+    void Srv(const std::string& instance, int port, const std::string& target)
+    {
+        size_t start = Record(instance, 33);
+        uint8_t fixed[] = {0, 0, 0, 0, (uint8_t)(port >> 8), (uint8_t)port};
+        out.insert(out.end(), fixed, fixed + sizeof(fixed));
+        Name(target);
+        Finish(start);
+    }
+    void Txt(const std::string& instance, const std::vector<std::string>& items)
+    {
+        size_t start = Record(instance, 16);
+        for (const std::string& item : items) {
+            out.push_back((uint8_t)item.size());
+            out.insert(out.end(), item.begin(), item.end());
+        }
+        Finish(start);
+    }
+    void A(const std::string& host, uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+    {
+        size_t start = Record(host, 1);
+        uint8_t address[] = {a, b, c, d};
+        out.insert(out.end(), address, address + 4);
+        Finish(start);
+    }
+};
+
+void TestSpeakers()
+{
+    // what the owner's network answers (two Sonos Amps, a Sonos Arc whose AirPlay name had to
+    // become "Lounge Room (2)", a HomePod mini also called "Lounge Room", an iMac on two
+    // addresses, a Chromecast Audio)
+    mdns::Records records;
+    {
+        DnsWriter dns;
+        dns.Ptr("_airplay._tcp.local", "Kitchen._airplay._tcp.local");
+        dns.Srv("Kitchen._airplay._tcp.local", 7000, "Sonos-F0F6C19E2416.local");
+        dns.Txt("Kitchen._airplay._tcp.local", {"deviceid=F0:F6:C1:9E:24:16", "features=0x445F8A00,0x801C340",
+            "model=Amp", "manufacturer=Sonos"});
+        dns.A("Sonos-F0F6C19E2416.local", 192, 168, 1, 96);
+        CHECK(mdns::Parse(dns.out.data(), dns.out.size(), "192.168.1.96", records));
+    }
+    {
+        DnsWriter dns;
+        dns.Ptr("_airplay._tcp.local", "Lounge Room (2)._airplay._tcp.local");
+        dns.Srv("Lounge Room (2)._airplay._tcp.local", 7000, "Sonos-804AF2779704.local");
+        dns.Txt("Lounge Room (2)._airplay._tcp.local", {"deviceid=80:4A:F2:77:97:04",
+            "features=0x445F8A00,0x801C340", "model=Arc", "manufacturer=Sonos"});
+        // no A record: the answer's sender is the address
+        CHECK(mdns::Parse(dns.out.data(), dns.out.size(), "192.168.1.135", records));
+    }
+    {
+        DnsWriter dns;
+        dns.Ptr("_airplay._tcp.local", "Lounge Room._airplay._tcp.local");
+        dns.Srv("Lounge Room._airplay._tcp.local", 7000, "Lounge-Room.local");
+        dns.Txt("Lounge Room._airplay._tcp.local", {"deviceid=FE:0E:58:6E:6A:51", "features=0x4A7FCA00,0x3C354BD0",
+            "model=AudioAccessory5,1"});
+        dns.A("Lounge-Room.local", 192, 168, 1, 62);
+        CHECK(mdns::Parse(dns.out.data(), dns.out.size(), "192.168.1.62", records));
+    }
+    for (int i = 0; i < 2; i++) {
+        DnsWriter dns;
+        dns.Ptr("_airplay._tcp.local", "iMac._airplay._tcp.local");
+        dns.Srv("iMac._airplay._tcp.local", 7000, "iMac-3.local");
+        dns.Txt("iMac._airplay._tcp.local", {"deviceid=2E:FF:5A:26:2F:A2", "features=0x4A7FCFD5,0x38174FDE",
+            "model=iMac21,1"});
+        dns.A("iMac-3.local", 192, 168, 1, (uint8_t)(i ? 186 : 126));
+        CHECK(mdns::Parse(dns.out.data(), dns.out.size(), i ? "192.168.1.186" : "192.168.1.126", records));
+    }
+    {
+        DnsWriter dns;
+        dns.Ptr("_googlecast._tcp.local", "Chromecast-Audio-fd1f._googlecast._tcp.local");
+        dns.Srv("Chromecast-Audio-fd1f._googlecast._tcp.local", 8009, "fd1f1571.local");
+        dns.Txt("Chromecast-Audio-fd1f._googlecast._tcp.local", {"id=fd1f1571ba5e6ddf236dd4bcfdc822a0",
+            "md=Chromecast Audio", "fn=Great room", "ca=199172"});
+        dns.A("fd1f1571.local", 192, 168, 1, 61);
+        CHECK(mdns::Parse(dns.out.data(), dns.out.size(), "192.168.1.61", records));
+    }
+    // a question is not an answer
+    std::vector<uint8_t> query = mdns::Query({{"_airplay._tcp.local", 12}});
+    CHECK(!mdns::Parse(query.data(), query.size(), "192.168.1.2", records));
+    CHECK(query.size() == 12 + 21 + 4 && query[5] == 1 && query[12] == 8);
+
+    std::vector<mdns::Service> services = mdns::Collect(records, {"_airplay._tcp.local", "_googlecast._tcp.local"});
+    CHECK(services.size() == 5);
+    std::vector<RemoteDevice> network;
+    for (const mdns::Service& service : services) {
+        RemoteDevice device;
+        bool ok = service.type == "_airplay._tcp.local" ? speakers::FromAirPlayService(service, device)
+            : speakers::FromCastService(service, device);
+        CHECK(ok);
+        if (ok)
+            network.push_back(device);
+        if (service.instance == "Lounge Room (2)")
+            CHECK(service.address == "192.168.1.135" && service.txt.at("model") == "Arc");
+    }
+    for (const RemoteDevice& device : network) {
+        if (device.name == "Lounge Room") {
+            CHECK(device.kind == RemoteDevice::kAirPlay && device.model == "HomePod mini" && device.host == "192.168.1.62");
+            CHECK(device.uuid == "AIRPLAY_FE:0E:58:6E:6A:51" && (device.features & (1ull << 48)));
+        }
+        if (device.kind == RemoteDevice::kCast)
+            CHECK(device.name == "Great room" && device.model == "Chromecast Audio" && device.port == 8009);
+        if (device.name == "Kitchen")
+            CHECK(device.sonosMade && speakers::KindLabel(device) == "Sonos Amp");
+    }
+
+    std::vector<RemoteDevice> rooms(3);
+    rooms[0].name = "Kitchen";
+    rooms[0].uuid = "RINCON_F0F6C19E241601400";
+    rooms[0].host = "192.168.1.96";
+    rooms[1].name = "Lounge Room";
+    rooms[1].uuid = "RINCON_804AF277970401400";
+    rooms[1].host = "192.168.1.135";
+    rooms[2].name = "Bathroom Amp";
+    rooms[2].uuid = "RINCON_F0F6C19B4F8A01400";
+    rooms[2].host = "192.168.1.112";
+    std::vector<RemoteDevice> merged = speakers::Merge(rooms, network);
+    // the Sonos rooms once each (through Sonos), the HomePod, the iMac once, the Chromecast
+    std::vector<std::string> names;
+    for (const RemoteDevice& device : merged)
+        names.push_back(device.name + "/" + speakers::KindLabel(device));
+    std::vector<std::string> expected = {"Bathroom Amp/Sonos", "Great room/Chromecast Audio", "iMac/Mac",
+        "Kitchen/Sonos", "Lounge Room/Sonos", "Lounge Room/HomePod mini"};
+    CHECK(names == expected);
+    // without the Sonos search's answer, the Sonos speakers are still there through AirPlay
+    merged = speakers::Merge({}, network);
+    CHECK(merged.size() == 5);
+    // the AirPlay receiver of a Sonos speaker is known by its MAC address too (a room whose
+    // Sonos address differs, as in a bonded set)
+    rooms.resize(1);
+    rooms[0].host = "192.168.1.200";
+    merged = speakers::Merge(rooms, network);
+    CHECK(merged.size() == 5);
+    // a device offering Cast and AirPlay is listed through Cast
+    RemoteDevice tv = network.back();
+    tv.kind = RemoteDevice::kAirPlay;
+    tv.uuid = "AIRPLAY_AA:BB:CC:DD:EE:FF";
+    tv.deviceId = "AA:BB:CC:DD:EE:FF";
+    network.push_back(tv);
+    merged = speakers::Merge({}, network);
+    CHECK(merged.size() == 5);
+    CHECK(speakers::AppleModelName("AppleTV11,1") == "Apple TV" && speakers::AppleModelName("Foo").empty());
+}
+
+void TestPlist()
+{
+    plist::Value stream = plist::Value::Dict();
+    std::string key(32, '\x07');
+    stream.Set("audioFormat", plist::Value::Int(0x40000))
+        .Set("shk", plist::Value::Data(key))
+        .Set("isMedia", plist::Value::Bool(true))
+        .Set("latency", plist::Value::Int(-5))
+        .Set("rate", plist::Value::Real(44.1))
+        .Set("name", plist::Value::String("Küche \xF0\x9F\x8E\xB5"));
+    plist::Value root = plist::Value::Dict();
+    root.Set("streams", plist::Value::Array().Add(stream));
+    std::string data = plist::Write(root);
+    CHECK(data.compare(0, 8, "bplist00") == 0);
+    plist::Value back;
+    CHECK(plist::Read(data, back));
+    const plist::Value* streams = back.Get("streams");
+    CHECK(streams && streams->type == plist::Value::kArray && streams->items.size() == 1);
+    if (streams && streams->items.size() == 1) {
+        const plist::Value& s = streams->items[0];
+        CHECK(s.IntAt("audioFormat") == 0x40000 && s.IntAt("latency") == -5);
+        CHECK(s.Get("shk") && s.Get("shk")->bytes == key && s.Get("shk")->type == plist::Value::kData);
+        CHECK(s.Get("isMedia") && s.Get("isMedia")->boolean);
+        CHECK(s.Get("rate") && std::fabs(s.Get("rate")->real - 44.1) < 1e-9);
+        CHECK(s.Get("name") && s.Get("name")->bytes == "Küche \xF0\x9F\x8E\xB5");
+    }
+    // many objects: two-byte references
+    plist::Value big = plist::Value::Array();
+    for (int i = 0; i < 300; i++)
+        big.Add(plist::Value::Int(i * 1000));
+    CHECK(plist::Read(plist::Write(big), back) && back.items.size() == 300 && back.items[299].integer == 299000);
+    CHECK(!plist::Read("bplist00", back) && !plist::Read(std::string(64, 'x'), back));
+}
+
+void TestCrypto()
+{
+    // RFC 8439 2.8.2
+    uint8_t key[32], nonce[12] = {7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47};
+    uint8_t aad[12] = {0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7};
+    for (int i = 0; i < 32; i++)
+        key[i] = (uint8_t)(0x80 + i);
+    std::string text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, "
+        "sunscreen would be it.";
+    std::vector<uint8_t> sealed(text.size()), opened(text.size());
+    uint8_t tag[16];
+    CHECK(crypto::Seal(key, nonce, aad, 12, reinterpret_cast<const uint8_t*>(text.data()), text.size(),
+        sealed.data(), tag));
+    CHECK(ToHex(netmd::Bytes(sealed.begin(), sealed.begin() + 16)) == "d31a8d34648e60db7b86afbc53ef7ec2");
+    CHECK(ToHex(netmd::Bytes(tag, tag + 16)) == "1ae10b594f09e26a7e902ecbd0600691");
+    CHECK(crypto::Open(key, nonce, aad, 12, sealed.data(), sealed.size(), tag, opened.data()));
+    CHECK(std::string(opened.begin(), opened.end()) == text);
+    tag[0] ^= 1;
+    CHECK(!crypto::Open(key, nonce, aad, 12, sealed.data(), sealed.size(), tag, opened.data()));
+
+    crypto::Bytes ikm(64);
+    for (int i = 0; i < 64; i++)
+        ikm[i] = (uint8_t)i;
+    CHECK(ToHex(crypto::HkdfSha512(ikm, "Control-Salt", "Control-Write-Encryption-Key", 32))
+        == "5a6cb19bcbe7d4df2dd8279f39562f7fae2dbf73eb5a4f98849c245c82b2fe96");
+
+    // the RFC 5054 3072-bit group pair-setup uses
+    crypto::Bytes prime = crypto::SrpClient::GroupPrime();
+    CHECK(prime.size() == 384 && prime[0] == 0xFF && prime[8] == 0xC9 && prime[383] == 0xFF);
+    crypto::SrpClient srp("Pair-Setup", "3939");
+    CHECK(srp.PublicKey().size() == 384);
+    CHECK(!srp.Compute(crypto::Bytes(16, 1), crypto::Bytes(384, 0)));   // B = 0 is refused
+    CHECK(srp.Compute(crypto::Bytes(16, 1), crypto::Bytes(1, 2)));
+    CHECK(srp.Proof().size() == 64 && srp.SessionKey().size() == 64 && !srp.Verify(crypto::Bytes(64, 0)));
+}
+
+void TestAirPlay()
+{
+    std::string big(300, 'k');
+    std::string tlv = airplay::EncodeTlv({{6, "\x01"}, {3, big}, {7, ""}});
+    CHECK(tlv.size() == 3 + 2 + 255 + 2 + 45 + 2);
+    std::map<uint8_t, std::string> items = airplay::DecodeTlv(tlv);
+    CHECK(items[6] == "\x01" && items[3] == big && items.count(7) && items[7].empty());
+
+    // an uncompressed ALAC frame: 001 0000 000000000000 1 00 1, the frame count, the
+    // samples big-endian, then 111 and padding
+    int16_t samples[4] = {0x1234, -2, 0x0001, 0x7FFF};
+    std::string frame = airplay::AlacFrame(samples, 2, 3);
+    CHECK(frame.size() == 7 + 3 * 4 + 1);
+    const uint8_t* f = reinterpret_cast<const uint8_t*>(frame.data());
+    CHECK(f[0] == 0x20 && f[1] == 0x00 && f[2] == 0x12);
+    CHECK(f[3] == 0x00 && f[4] == 0x00 && f[5] == 0x00 && f[6] == 0x06);   // 3 frames, then the first bit
+    CHECK(f[7] == 0x24 && f[8] == 0x69 && f[9] == 0xFF && f[10] == 0xFC);  // 0x1234, 0xFFFE shifted by 1
+    CHECK(f[frame.size() - 1] == 0xC0 && (f[frame.size() - 2] & 1) == 1);  // silence, then 111
+    CHECK(airplay::VolumeToDb(0) == -144 && airplay::VolumeToDb(1) == 0 && airplay::VolumeToDb(0.5f) == -15);
+    CHECK(airplay::DbToVolume(-144) == 0 && std::fabs(airplay::DbToVolume(-15) - 0.5f) < 1e-6);
+    std::string dmap = airplay::DmapItem("A", "B", "");
+    CHECK(dmap.compare(0, 4, "mlit") == 0 && dmap.size() == 8 + 9 + 9 + 8 && dmap.find("minm") == 8);
+}
+
+void TestCast()
+{
+    cast::Message message;
+    message.destination = "transport-1";
+    message.space = cast::kMedia;
+    message.payload = "{\"type\":\"GET_STATUS\",\"requestId\":3}";
+    std::string body = cast::Encode(message);
+    CHECK(body.compare(0, 4, std::string("\x08\x00\x12\x08", 4)) == 0);   // version 0, then "sender-0"
+    cast::Message back;
+    CHECK(cast::Decode(body, back));
+    CHECK(back.source == "sender-0" && back.destination == "transport-1" && back.space == cast::kMedia
+        && back.payload == message.payload);
+    // a long payload: a two-byte length
+    message.payload = std::string(300, 'x');
+    CHECK(cast::Decode(cast::Encode(message), back) && back.payload.size() == 300);
+    CHECK(!cast::Decode(std::string("\x32\x05" "ab", 4), back));
 }
 
 void TestMediaServer()
@@ -858,6 +1171,11 @@ int main()
     TestArtistLinks();
     TestNiimbot();
     TestSonos();
+    TestSpeakers();
+    TestPlist();
+    TestCrypto();
+    TestAirPlay();
+    TestCast();
     TestMediaServer();
     if (gFailures) {
         fprintf(stderr, "%d check(s) failed\n", gFailures);

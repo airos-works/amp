@@ -3,7 +3,7 @@
 #include "AudioOutput.h"
 #include "LocalDecoder.h"
 #include "Messages.h"
-#include "SonosOutput.h"
+#include "RemoteOutput.h"
 #include "core/Queue.h"
 #include <Messenger.h>
 #include <atomic>
@@ -37,7 +37,7 @@ public:
     void Next();
     void Previous();
     void Seek(int64_t positionMs);
-    // The volume of where the sound goes: this computer, or the Sonos room playing.
+    // The volume of where the sound goes: this computer, or the speaker playing.
     void SetVolume(float volume);
     // This computer's volume (the one the settings keep).
     float Volume() const { return fOutput.Volume(); }
@@ -56,13 +56,14 @@ public:
     int64_t DurationMs() const { return fDurationMs; }
     std::vector<int64_t> QueueTracks();
 
-    // Sonos: plays on the room once it answers (the song playing carries on there from where
-    // it was); until then this computer plays on. Disconnecting plays the song on here from
-    // where the room was. kMsgOutputChanged tells the window of each step.
-    void ConnectSonos(const SonosDevice& device);
-    void DisconnectSonos();
-    // kMsgSonosEvent and the room's kMsgPlayerError, from the application looper.
-    void HandleSonosEvent(BMessage* message);
+    // A speaker (a Sonos room, an AirPlay receiver, a Cast device): plays there once it
+    // answers (the song playing carries on there from where it was); until then this computer
+    // plays on. Disconnecting plays the song on here from where the speaker was.
+    // kMsgOutputChanged tells the window of each step.
+    void ConnectRemote(const RemoteDevice& device);
+    void DisconnectRemote();
+    // kMsgRemoteEvent and the speaker's kMsgPlayerError, from the application looper.
+    void HandleRemoteEvent(BMessage* message);
     OutputState Output() const { return fOutputState; }
     std::string OutputUuid();
     std::string OutputName();
@@ -98,8 +99,9 @@ private:
     std::thread fTicker;
     // Sonos
     std::shared_ptr<MediaServer> fServer;
-    std::unique_ptr<SonosOutput> fRemote;
+    std::unique_ptr<RemoteOutput> fRemote;
     std::atomic<OutputState> fOutputState{kOutputLocal};
+    int32 fLastKind = RemoteDevice::kSonos;   // of the speaker left last (for its messages)
     bool fRemoteActive = false;       // the room plays; the local engines are stopped
     int32 fSession = 0;
     bigtime_t fRemoteCommandAt = 0;   // our last play or pause: the room's reports lag it
