@@ -91,6 +91,12 @@ bool FromAirPlayService(const mdns::Service& service, RemoteDevice& device)
     // bit 9: audio; a receiver for video or pictures only cannot play songs
     if (!(device.features & (1ull << 9)) || device.deviceId.empty() || device.name.empty())
         return false;
+    // Status flags: a receiver that wants a PIN (bit 3), a password (bit 7) or to be paired
+    // for good first (bit 9: an Apple TV or a Mac that lets only its Home's people play) turns
+    // away the transient pairing Amp does, so it is not offered.
+    unsigned long flags = strtoul(Get(service.txt, "flags").c_str(), nullptr, 16);
+    if (flags & (0x8 | 0x80 | 0x200))
+        return false;
     device.uuid = "AIRPLAY_" + device.deviceId;
     std::string manufacturer = Get(service.txt, "manufacturer");
     std::string model = Get(service.txt, "model");

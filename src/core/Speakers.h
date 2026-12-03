@@ -41,8 +41,9 @@ std::string KindLabel(const RemoteDevice& device);
 std::string ProtocolName(RemoteDevice::Kind kind);
 
 // An AirPlay receiver or a Cast device from what mDNS found. False when the service is not
-// one Amp can play audio on (an AirPlay receiver without audio, a Cast device without
-// audio output) or lacks what is needed to reach it.
+// one Amp can play audio on (an AirPlay receiver without audio or that wants to be paired
+// with a code or for good, a Cast device without audio output) or lacks what is needed to
+// reach it.
 bool FromAirPlayService(const mdns::Service& service, RemoteDevice& device);
 bool FromCastService(const mdns::Service& service, RemoteDevice& device);
 

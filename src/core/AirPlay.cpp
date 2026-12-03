@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -273,6 +274,7 @@ public:
     }
 
     bool Open() const { return fSocket >= 0; }
+    int Socket() const { return fSocket; }
 
     void Encrypt(const crypto::Bytes& writeKey, const crypto::Bytes& readKey)
     {
@@ -340,6 +342,7 @@ public:
                     response.body = fPlain.substr(end + 4, length);
                     fPlain.erase(0, end + 4 + length);
                     size_t space = statusLine.find(' ');
+                    response.firstLine = statusLine;
                     response.status = space == std::string::npos ? 0 : atoi(statusLine.c_str() + space + 1);
                     if (response.status == 0)
                         response.error = "an answer Amp cannot read";
@@ -447,7 +450,7 @@ struct Session::Media {
 // #pragma mark - Session
 
 Session::Session(const RemoteDevice& device)
-    : fDevice(device), fChannel(new Channel()), fMedia(new Media())
+    : fDevice(device), fChannel(new Channel()), fEvents(new Channel()), fMedia(new Media())
 {
     crypto::Bytes random = crypto::Random(48);
     fDacpId = Hex(random.data(), 8);
@@ -503,6 +506,27 @@ RtspResponse Session::Request(const std::string& method, const std::string& uri,
         return response;
     }
     fChannel->Receive(response, timeoutMs);
+    // AMP_AIRPLAY_DEBUG=1: each request and how it went, on stderr
+    static const bool debug = getenv("AMP_AIRPLAY_DEBUG") != nullptr;
+    if (debug)
+        fprintf(stderr, "airplay: %s %s -> %d %s (%zu bytes)\n", method.c_str(), uri.c_str(), response.status,
+            response.error.c_str(), response.body.size());
+    if (debug && response.body.compare(0, 6, "bplist") == 0) {
+        plist::Value answer;
+        if (plist::Read(response.body, answer)) {
+            std::function<void(const plist::Value&, int)> dump = [&](const plist::Value& value, int depth) {
+                for (const auto& entry : value.entries) {
+                    fprintf(stderr, "%*s%s = %lld %s\n", depth * 2 + 2, "", entry.first.c_str(),
+                        (long long)entry.second.integer, entry.second.type == plist::Value::kString
+                            ? entry.second.bytes.c_str() : "");
+                    dump(entry.second, depth + 1);
+                }
+                for (const plist::Value& item : value.items)
+                    dump(item, depth + 1);
+            };
+            dump(answer, 0);
+        }
+    }
     return response;
 }
 
@@ -511,6 +535,11 @@ bool Session::PairTransient(std::string& error)
     std::vector<std::string> headers = {"X-Apple-HKP: 4"};
     std::string m1 = EncodeTlv({{kTlvMethod, std::string(1, '\0')}, {kTlvState, "\x01"}, {kTlvFlags, "\x10"}});
     RtspResponse response = Request("POST", "/pair-setup", headers, "application/octet-stream", m1);
+    if (response.status == 403 || response.status == 470) {
+        // its AirPlay access is limited to its Home's people, or to devices paired for good
+        error = "the receiver only plays for devices it knows (see its AirPlay access setting)";
+        return false;
+    }
     if (response.status != 200) {
         error = response.status ? "the receiver refused to pair (" + std::to_string(response.status) + ")"
             : response.error;
@@ -545,6 +574,7 @@ bool Session::PairTransient(std::string& error)
         return false;
     }
     crypto::Bytes key = srp.SessionKey();
+    fPairKey = key;
     fChannel->Encrypt(crypto::HkdfSha512(key, "Control-Salt", "Control-Write-Encryption-Key", 32),
         crypto::HkdfSha512(key, "Control-Salt", "Control-Read-Encryption-Key", 32));
     return true;
@@ -595,6 +625,18 @@ bool Session::Connect(std::string& error)
         error = response.status ? "the receiver refused the session (" + std::to_string(response.status) + ")"
             : response.error;
         return false;
+    }
+    // The event channel: the receiver sends its own requests over it (sealed with keys of
+    // its own) and some receivers (Sonos) do not start until it is open. Optional for the rest.
+    plist::Value sessionAnswer;
+    int eventPort = plist::Read(response.body, sessionAnswer) ? (int)sessionAnswer.IntAt("eventPort") : 0;
+    if (eventPort > 0) {
+        std::string eventError;
+        if (fEvents->Connect(fDevice.host, eventPort, 3000, eventError))
+            fEvents->Encrypt(crypto::HkdfSha512(fPairKey, "Events-Salt", "Events-Read-Encryption-Key", 32),
+                crypto::HkdfSha512(fPairKey, "Events-Salt", "Events-Write-Encryption-Key", 32));
+        else if (getenv("AMP_AIRPLAY_DEBUG"))
+            fprintf(stderr, "airplay: event channel: %s\n", eventError.c_str());
     }
 
     plist::Value stream = plist::Value::Dict();
@@ -826,10 +868,29 @@ void Session::Close(bool teardown)
     if (fMediaThread.joinable())
         fMediaThread.join();
     fChannel->Close();
+    fEvents->Close();
     for (int* sock : {&fTimingSocket, &fControlSocket, &fDataSocket}) {
         if (*sock >= 0)
             close(*sock);
         *sock = -1;
+    }
+}
+
+// The receiver's requests on the event channel are only acknowledged.
+void Session::AnswerEvents()
+{
+    static const bool debug = getenv("AMP_AIRPLAY_DEBUG") != nullptr;
+    while (fEvents->Open()) {
+        RtspResponse request;
+        fEvents->Receive(request, 20);
+        if (request.firstLine.empty())
+            return;   // nothing (more) to read, or the receiver closed it
+        if (debug)
+            fprintf(stderr, "airplay: event %s (%zu bytes)\n", request.firstLine.c_str(), request.body.size());
+        std::string answer = "RTSP/1.0 200 OK\r\nContent-Length: 0\r\nServer: AirTunes/366.0\r\n";
+        if (request.headers.count("cseq"))
+            answer += "CSeq: " + request.headers["cseq"] + "\r\n";
+        fEvents->Send(answer + "\r\n");
     }
 }
 
@@ -868,10 +929,12 @@ void Session::RunMedia()
                 timeoutMs = std::max(0, std::min(100, (int)((due - Seconds()) * 1000)));
             }
         }
-        pollfd fds[2] = {{fTimingSocket, POLLIN, 0}, {fControlSocket, POLLIN, 0}};
-        int ready = poll(fds, 2, timeoutMs);
+        pollfd fds[3] = {{fTimingSocket, POLLIN, 0}, {fControlSocket, POLLIN, 0}, {fEvents->Socket(), POLLIN, 0}};
+        int ready = poll(fds, fEvents->Open() ? 3 : 2, timeoutMs);
         if (fQuit)
             break;
+        if (ready > 0 && fEvents->Open() && (fds[2].revents & (POLLIN | POLLHUP | POLLERR)))
+            AnswerEvents();
         if (ready > 0 && (fds[0].revents & POLLIN)) {
             // a timing question: answer with when it came and when the answer goes
             uint8_t question[128];

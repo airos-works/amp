@@ -221,11 +221,25 @@ class Device:
                             self.send(writer, t, source, MEDIA, {"type": "LOAD_FAILED", "requestId": rid})
                             continue
                         mid = (self.media["id"] + 1) if self.media else 1
+                        # as a Chromecast Audio does: the LOAD is answered with no media at all
+                        # (after an unasked one), the new session shows up IDLE a moment later,
+                        # then BUFFERING, then it plays
+                        self.media = None
+                        self.send(writer, t, source, MEDIA, {"type": "MEDIA_STATUS", "status": [], "requestId": 0})
+                        self.send(writer, t, source, MEDIA, {"type": "MEDIA_STATUS", "status": [], "requestId": rid})
+                        await writer.drain()
+                        await asyncio.sleep(0.2)
                         self.media = {"id": mid, "url": media["contentId"], "type": media.get("contentType"),
-                                      "duration": media.get("duration") or 30.0,
-                                      "state": "PLAYING" if message.get("autoplay", True) else "PAUSED",
+                                      "duration": media.get("duration") or 30.0, "state": "IDLE",
                                       "base": float(message.get("currentTime", 0)), "at": time.time(), "idle": ""}
-                        self.send(writer, t, source, MEDIA, self.media_status(rid))
+                        self.broadcast(MEDIA, self.media_status(), t)
+                        await asyncio.sleep(0.2)
+                        self.media["state"] = "BUFFERING"
+                        self.broadcast(MEDIA, self.media_status(), t)
+                        await asyncio.sleep(0.3)
+                        self.media["state"] = "PLAYING" if message.get("autoplay", True) else "PAUSED"
+                        self.media["at"] = time.time()
+                        self.broadcast(MEDIA, self.media_status(), t)
                     elif kind in ("PLAY", "PAUSE", "SEEK", "STOP") and self.media:
                         self.summary["commands"].append(kind)
                         m = self.media

@@ -10,6 +10,7 @@
 // computer's clock by asking it (NTP-style timing requests) and the stream's position from
 // sync packets sent every second.
 #pragma once
+#include "Crypto.h"
 #include "Speakers.h"
 #include <atomic>
 #include <cstdint>
@@ -54,6 +55,7 @@ struct RtspResponse {
     std::map<std::string, std::string> headers;   // names in lower case
     std::string body;
     std::string error;
+    std::string firstLine;          // "RTSP/1.0 200 OK", or a request's "POST /command RTSP/1.0"
 };
 
 class Session {
@@ -112,6 +114,8 @@ private:
 
     RemoteDevice fDevice;
     std::unique_ptr<Channel> fChannel;
+    std::unique_ptr<Channel> fEvents;   // the receiver's event channel (Sonos waits for it)
+    crypto::Bytes fPairKey;             // what transient pairing agreed on
     std::mutex fRtspLock;
     int fCSeq = 0;
     std::string fLocalAddress;
@@ -125,6 +129,7 @@ private:
     // the stream
     int fTimingSocket = -1, fControlSocket = -1, fDataSocket = -1;
     int fRemoteDataPort = 0, fRemoteControlPort = 0;
+    void AnswerEvents();
     uint8_t fStreamKey[32];
     int64_t fLatency = kSampleRate;   // frames between sending and hearing
     std::unique_ptr<Media> fMedia;

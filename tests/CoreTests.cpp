@@ -1006,6 +1006,23 @@ void TestSpeakers()
     merged = speakers::Merge({}, network);
     CHECK(merged.size() == 5);
     CHECK(speakers::AppleModelName("AppleTV11,1") == "Apple TV" && speakers::AppleModelName("Foo").empty());
+    // receivers that turn transient pairing away are not offered: the Apple TV (flags 0x644),
+    // a Mac set to its Home's people (0x204); the HomePod (0x80404) and a Beam (0x404) are
+    mdns::Service receiver;
+    receiver.instance = "Lounge Room TV";
+    receiver.address = "192.168.1.218";
+    receiver.port = 7000;
+    receiver.txt = {{"deviceid", "4A:35:7C:40:DB:99"}, {"features", "0x4A7FDFD5,0x3C177FDE"}, {"flags", "0x644"}};
+    RemoteDevice refused;
+    CHECK(!speakers::FromAirPlayService(receiver, refused));
+    receiver.txt["flags"] = "0x204";
+    CHECK(!speakers::FromAirPlayService(receiver, refused));
+    receiver.txt["flags"] = "0x8";
+    CHECK(!speakers::FromAirPlayService(receiver, refused));
+    receiver.txt["flags"] = "0x80404";
+    CHECK(speakers::FromAirPlayService(receiver, refused));
+    receiver.txt["flags"] = "0x404";
+    CHECK(speakers::FromAirPlayService(receiver, refused));
 }
 
 void TestPlist()

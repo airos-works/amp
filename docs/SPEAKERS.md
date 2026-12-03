@@ -33,7 +33,10 @@ Many speakers answer more than one protocol. `speakers::Merge` (core/Speakers) k
   Cast, which fetches the songs itself and follows pause and volume from elsewhere.
 - **Once per device.** A Mac answering on two addresses (Ethernet and Wi-Fi) is listed once.
 - AirPlay receivers that cannot take audio (feature bit 9 clear) and Cast devices without
-  audio out (`ca` bit 4 clear) are left out.
+  audio out (`ca` bit 4 clear) are left out, and so are AirPlay receivers whose status
+  `flags` ask for a PIN (0x8), a password (0x80) or pairing for good (0x200): they turn
+  transient pairing away (`470 Connection Authorization Required` from an Apple TV, `403`
+  from a Mac whose AirPlay is set to its Home's people), so they could only fail.
 
 ## AirPlay 2 (core/AirPlay, player/AirPlayOutput)
 
@@ -48,6 +51,10 @@ about a second ahead of when it is heard.
 - Session: two binary-plist SETUPs (`core/Plist`): the session with NTP timing, then a
   realtime audio stream (type 96, ALAC, 44.1 kHz, 352 frames a packet) with a random
   32-byte key. Then RECORD.
+- The event channel: the session SETUP answers with an `eventPort`; Amp connects to it and
+  seals it with keys of its own (`Events-Salt`, `Events-Read/Write-Encryption-Key`),
+  acknowledging whatever the receiver sends there. A HomePod does without it, but a Sonos
+  speaker never answers RECORD until it is open.
 - Audio: uncompressed ALAC frames, each sealed with ChaCha20-Poly1305 under the stream key,
   sent over UDP with RTP headers; sync packets every second to the control port; the
   receiver's NTP timing requests are answered; packets it asks for again are resent from a
@@ -67,8 +74,10 @@ about a second ahead of when it is heard.
   stream has no status to look at).
 - The song is reported finished when the last of it has been sent, a second before it is
   heard, so the display moves to the next song a second early.
-- A receiver that requires a PIN or a password (an Apple TV set up so, a Mac with "Require
-  password") cannot be used: only transient pairing is implemented.
+- A receiver that requires a PIN, a password or pairing for good (an Apple TV or a Mac
+  whose AirPlay access is limited to its Home's people) cannot be used and is not listed:
+  only transient pairing is implemented. Setting the receiver's AirPlay access to "Anyone on
+  the same network" lets Amp use it.
 
 ## Google Cast (core/Cast, player/CastOutput)
 
@@ -79,7 +88,10 @@ A Cast device fetches songs from Amp's media server, as a Sonos room does.
   heartbeat (PING every 5 s), receiver (LAUNCH, GET_STATUS, SET_VOLUME, STOP) and media
   (LOAD, PLAY, PAUSE, SEEK, STOP, GET_STATUS).
 - Amp launches the Default Media Receiver (`CC1AD845`), or joins it if it already runs, and
-  loads each song's URL with its title, artist, album and cover.
+  loads each song's URL with its title, artist, album and cover. A Chromecast Audio answers
+  the LOAD with an empty media status and names the new media session a moment later (IDLE,
+  then BUFFERING, then PLAYING): `Client::Load` waits for that session (10 s at most) and
+  drops the statuses that came before it, which would otherwise read as the song stopping.
 - Songs in formats Cast devices cannot play (Apple Lossless, AIFF, WMA and the rest) go over
   as WAV copies, converted before the song loads, in the system's temporary folder (`amp-cast-<pid>-<n>.wav`),
   deleted when the next song loads and when the connection ends.
@@ -105,10 +117,11 @@ the ones that fetch songs. `RemoteOutput::StartDiscovery` runs the two searches 
 - `make speakertool` (or compile `tools/speakertool.cpp` with `src/core` on any system with
   libcurl and OpenSSL):
   - `speakertool list` shows the merged list, `speakertool list --all` every mDNS answer.
-  - `speakertool airplay <host[:port]> [seconds] [volume 0-1] [file.wav]` pairs, streams a
-    tone (or the WAV), pauses and resumes once.
-  - `speakertool cast <host[:port]> <file> [seconds] [volume 0-1]` launches the media app
-    and plays the file from a `MediaServer`, with a pause, seek and resume.
+  - `speakertool airplay <host[:port]> [seconds] [volume 0-100] [file.wav]` pairs, streams a
+    quiet tone (or the WAV), pauses and resumes once, and puts the volume back.
+  - `speakertool cast <host[:port]> <file> [seconds] [volume 0-100]` launches the media app
+    and plays the file from a `MediaServer`, with a pause, seek and resume, and puts the
+    volume back.
 - Fake devices, in Python 3, so no speaker plays anything:
   - `tools/fake-airplay.py [--port 7000] [--once]` pairs (an SRP server), decrypts the RTSP
     and the audio, decodes the ALAC frames, answers timing and asks for resends, and prints
@@ -122,11 +135,17 @@ the ones that fetch songs. `RemoteOutput::StartDiscovery` runs the two searches 
   and "Cast (test)". `AMP_SONOS_EXTRA` still adds Sonos rooms.
 - `AMP_AIRPLAY_LATENCY_MS` sets the stream's latency (default 1000);
   `AMP_AIRPLAY_FORMAT=pcm` sends raw PCM instead of ALAC, for receivers that refuse ALAC.
+- `AMP_AIRPLAY_DEBUG=1` prints each RTSP request and its answer (the SETUP answers' keys
+  too), `AMP_CAST_DEBUG=1` each message from a Cast device (heartbeats aside), on stderr.
+- `fake-cast.py` answers a LOAD the way a Chromecast Audio does (an empty status first);
+  `fake-airplay.py` does not need the event channel.
 - `make check` covers the mDNS parsing (name compression, a service whose address is the answer's sender), the
   merging rules on the owner's household, binary plists, ChaCha20-Poly1305 (RFC 8439),
   HKDF, the SRP group, TLV8, the ALAC frame layout, the volume mapping and the Cast framing.
-- Tested on air/OS (the workstation) against both fakes, from the real list: discovery of
-  the household (four Sonos rooms, a HomePod mini, an Apple TV, an iMac, a Chromecast Audio),
-  AirPlay with FLAC, MP3 (48 kHz, resampled) and ALAC songs following one another, pause and
-  resume, quitting; Cast with ALAC (as WAV), FLAC and MP3, pause and resume, songs following
-  one another, quitting. Not yet tried on the real HomePod, Apple TV or Chromecast.
+- Tested on air/OS (the workstation) against both fakes, from the real list, and then on the
+  owner's devices (2026-12-04), in Amp: a HomePod mini (FLAC, MP3 at 48 kHz and ALAC one
+  after another without a gap, pause and resume, its own volume kept), a Chromecast Audio
+  (ALAC as WAV, FLAC, MP3, pause and resume, the volume from Amp's slider, its app closed on
+  quitting) and a Sonos room through Sonos as before; with `speakertool`, a Sonos Amp over
+  AirPlay (it went to its AirPlay source and played). The Apple TV and the Macs turn
+  transient pairing away and are not listed.

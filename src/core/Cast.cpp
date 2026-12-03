@@ -3,6 +3,8 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -393,6 +395,10 @@ void Client::Handle(const Message& message, std::vector<Event>& events, int64_t*
     std::string type = payload.value("type", "");
     int64_t requestId = payload.contains("requestId") && payload["requestId"].is_number()
         ? payload["requestId"].get<int64_t>() : 0;
+    // AMP_CAST_DEBUG=1: what the device says (not its heartbeat), on stderr
+    static const bool debug = getenv("AMP_CAST_DEBUG") != nullptr;
+    if (debug && message.space != kHeartbeat)
+        fprintf(stderr, "cast: %s %.400s\n", message.source.c_str(), message.payload.c_str());
     if (message.space == kHeartbeat) {
         if (type == "PING")
             SendJson(kHeartbeat, message.source, "{\"type\":\"PONG\"}");
@@ -557,6 +563,48 @@ bool Client::Load(const LoadRequest& request, std::string& error)
     std::string type, payload;
     if (!Await(Request(kMedia, fTransportId, load.dump()), 20000, type, payload, error))
         return false;
+    // Some devices (a Chromecast Audio) answer the LOAD with no media at all and name the new
+    // media session a moment later: wait for it, so that Play, Pause and Seek have it and the
+    // statuses that came before it are not taken for the song's.
+    auto ours = [&](const MediaStatus& media) {
+        return media.mediaSessionId != 0 && (media.contentId.empty() || media.contentId == request.url);
+    };
+    int64_t deadline = NowMs() + 10000;
+    while (!ours(fMedia)) {
+        int left = (int)(deadline - NowMs());
+        if (left <= 0) {
+            error = "the device did not start the song";
+            return false;
+        }
+        Message message;
+        int got = fChannel.Receive(message, std::min(left, 1000));
+        if (got < 0) {
+            error = "the device closed the connection";
+            return false;
+        }
+        if (got == 0) {
+            RequestMediaStatus();
+            continue;
+        }
+        Handle(message, fPending, nullptr, nullptr, nullptr);
+        if (!fPending.empty() && fPending.back().type == Event::kLoadFailed) {
+            error = fPending.back().error;
+            fPending.pop_back();
+            return false;
+        }
+        if (fMedia.valid && fMedia.playerState == "IDLE" && fMedia.idleReason == "ERROR" && ours(fMedia)) {
+            error = "the device cannot play this song";
+            return false;
+        }
+    }
+    // what was said about other media sessions (none, the song before) is out of date
+    int64_t session = fMedia.mediaSessionId;
+    for (size_t i = 0; i < fPending.size();) {
+        if (fPending[i].type == Event::kMedia && fPending[i].media.mediaSessionId != session)
+            fPending.erase(fPending.begin() + (long)i);
+        else
+            i++;
+    }
     return true;
 }
 

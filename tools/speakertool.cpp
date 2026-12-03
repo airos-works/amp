@@ -165,6 +165,9 @@ int PlayAirPlay(int argc, char** argv)
         }
     }
     printf("done%s\n", resumed ? " (paused and resumed once)" : "");
+    // leave the receiver as loud as it was
+    if (current >= 0 && session.SetVolume(current, error))
+        printf("volume back to %.0f\n", current * 100);
     session.Close(true);
     return 0;
 }
@@ -184,7 +187,8 @@ int PlayCast(int argc, char** argv)
         fprintf(stderr, "connect: %s\n", error.c_str());
         return 1;
     }
-    printf("connected: volume %.2f, app \"%s\"\n", client.Receiver().volume, client.Receiver().appId.c_str());
+    double before = client.Receiver().volume;
+    printf("connected: volume %.2f, app \"%s\"\n", before, client.Receiver().appId.c_str());
     if (volume >= 0 && !client.SetVolume(volume / 100.0, error))
         fprintf(stderr, "volume: %s\n", error.c_str());
     MediaServer server;
@@ -227,6 +231,8 @@ int PlayCast(int argc, char** argv)
                 printf("paused, sought to 1 s, playing again\n");
         }
     }
+    if (volume >= 0 && client.SetVolume(before, error))
+        printf("volume back to %.2f\n", before);
     client.StopApp();
     client.Close();
     return 0;
