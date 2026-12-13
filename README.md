@@ -6,12 +6,12 @@ Amp is a native music player for Haiku styled after iTunes 8. It plays a local l
 <!-- airos-ci:latest-builds:start -->
 ## Latest builds
 
-Built automatically by air/OS CI from commit `5a457c9` on 2026-12-13 ([all files](https://github.com/airos-works/amp/releases/tag/latest)).
+Built automatically by air/OS CI from commit `47e5fa9` on 2026-12-13 ([all files](https://github.com/airos-works/amp/releases/tag/latest)).
 
 | Architecture | Package |
 |---|---|
-| arm64 | [amp-0.3.5.alpha-27-arm64.hpkg](https://github.com/airos-works/amp/releases/download/latest/amp-0.3.5.alpha-27-arm64.hpkg) |
-| x86_64 | [amp-0.3.5.alpha-27-x86_64.hpkg](https://github.com/airos-works/amp/releases/download/latest/amp-0.3.5.alpha-27-x86_64.hpkg) |
+| arm64 | [amp-0.3.5.alpha-28-arm64.hpkg](https://github.com/airos-works/amp/releases/download/latest/amp-0.3.5.alpha-28-arm64.hpkg) |
+| x86_64 | [amp-0.3.5.alpha-28-x86_64.hpkg](https://github.com/airos-works/amp/releases/download/latest/amp-0.3.5.alpha-28-x86_64.hpkg) |
 
 Install with `pkgman install <file>`, or copy the file into `/boot/system/packages`. Haiku SDK: x86_64 hrev60207-3574-gfbeb58ce19, arm64 hrev60207-3572-g0b3e554d54.
 <!-- airos-ci:latest-builds:end -->
