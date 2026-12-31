@@ -107,6 +107,13 @@ AmpApp::AmpApp()
         }
         return fImages->PathFor(key);
     };
+    fSharing.reset(new Sharing(*fLibrary, [this] { return fPlayer->Snapshot(); },
+        [this](Sharing::Action action, int64_t value) {
+            BMessage control(kMsgSharedControl);
+            control.AddInt32("action", action);
+            control.AddInt64("value", value);
+            return fController.SendMessage(&control, (BHandler*)nullptr, 0) == B_OK;
+        }));
     fScanner.reset(new Scanner(*fLibrary, *fImages));
     fMiniDisc.reset(new MiniDiscManager());
     fScanner->onProgress = [this](const std::string& text, bool done) {
@@ -157,6 +164,7 @@ void AmpApp::ReadyToRun()
     BRect frame(data.windowX, data.windowY, data.windowX + data.windowW, data.windowY + data.windowH);
     fWindow = new MainWindow(frame);
     BMessenger target(fWindow);
+    fController = target;
     fArt->SetTarget(target);
     fPlayer->SetTarget(target);
     fPlayer->SetControl(BMessenger(this));
@@ -171,6 +179,7 @@ void AmpApp::ReadyToRun()
 
 bool AmpApp::QuitRequested()
 {
+    fSharing->Stop();
     fScanner->Stop();
     fMiniDisc->Stop();
     fPlayer->Shutdown();

@@ -8,6 +8,7 @@
 namespace amp {
 
 namespace {
+const int kBackdrop = -1; // reserved queue job, separate from ordinary thumbnail sizes
 const size_t kMaxBitmaps = 900;
 std::string CacheKey(const ArtKey& key, int size) { return key + "@" + std::to_string(size); }
 }
@@ -75,6 +76,16 @@ BBitmap* ArtStore::Get(const ArtKey& key, int size, const ArtRequest* request)
     std::string path = fCache.PathFor(key);
     if (!path.empty()) {
         std::lock_guard<std::mutex> lock(fMutex);
+        if (size == kBackdrop) {
+            // A fast skip supersedes any backdrop still waiting to be decoded.
+            for (auto it = fQueue.begin(); it != fQueue.end();) {
+                if (it->second == kBackdrop) {
+                    fLoading.erase(CacheKey(it->first, kBackdrop));
+                    it = fQueue.erase(it);
+                } else
+                    ++it;
+            }
+        }
         fLoading.insert(cacheKey);
         fQueue.push_front({key, size});
         fCondition.notify_one();
@@ -85,9 +96,26 @@ BBitmap* ArtStore::Get(const ArtKey& key, int size, const ArtRequest* request)
     return nullptr;
 }
 
+std::shared_ptr<BBitmap> ArtStore::Backdrop(const ArtRequest& request)
+{
+    if (request.key.empty())
+        return nullptr;
+    {
+        std::lock_guard<std::mutex> lock(fMutex);
+        if (fBackdropKey == request.key)
+            return fBackdrop;
+    }
+    Get(request.key, kBackdrop, &request);
+    return nullptr;
+}
+
 void ArtStore::Invalidate(const ArtKey& key)
 {
     std::lock_guard<std::mutex> lock(fMutex);
+    if (key == fBackdropKey) {
+        fBackdrop.reset();
+        fBackdropKey.clear();
+    }
     for (auto it = fBitmaps.begin(); it != fBitmaps.end();) {
         if (it->first.compare(0, key.size() + 1, key + "@") == 0) {
             delete it->second.bitmap;
@@ -179,8 +207,12 @@ void ArtStore::Run()
         }
         std::string cacheKey = CacheKey(job.first, job.second);
         std::string path = fCache.PathFor(job.first);
-        BBitmap* bitmap = path.empty() ? nullptr : LoadScaled(path, job.second);
-        if (bitmap)
+        BBitmap* bitmap = path.empty() ? nullptr : LoadScaled(path, job.second == kBackdrop ? 1080 : job.second);
+        if (bitmap && job.second == kBackdrop) {
+            std::lock_guard<std::mutex> lock(fMutex);
+            fBackdropKey = job.first;
+            fBackdrop.reset(bitmap);
+        } else if (bitmap)
             Insert(cacheKey, bitmap);
         else
             fprintf(stderr, "ArtStore: cannot load %s (%s) for %s\n", path.c_str(), path.empty() ? "no file" : "decode failed", job.first.c_str());

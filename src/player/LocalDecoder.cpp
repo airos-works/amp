@@ -201,7 +201,7 @@ void LocalDecoder::Run()
         }
         (void)frameSize;
         pendingFrames = false;
-        if (!fOutput.Write(stereo.data(), (size_t)frameCount))
+        if (!fOutput.Write(stereo.data(), (size_t)frameCount, fSeekTo))
             continue; // aborted (seek/stop); loop re-checks state
         fWrittenFrames += frameCount;
     }

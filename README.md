@@ -18,6 +18,13 @@ Install with `pkgman install <file>`, or copy the file into `/boot/system/packag
 
 ## Features
 
+- **Round Player** fills the Waveshare WS070Round with album art, large track
+  details, a seek bar and touch controls. On another desktop screen, use the
+  Round Player button or Command+D. Escape returns to the library.
+- **Amp Remote** lets a phone or computer browse the library and control the
+  player. On a trusted LAN, tap **Remote → Start sharing**, then open the displayed
+  address in a browser and enter the code. Sharing starts off and uses unencrypted
+  HTTP. See [setup, discovery and the v1 API](docs/REMOTE.md).
 - Local library scanned from configurable folders; tags read with TagLib, durations from the
   Media Kit when tags carry none, embedded and folder artwork picked up during the scan.
   Folders are listed and files are read by up to eight workers at once, each file in a few

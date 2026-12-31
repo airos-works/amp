@@ -24,6 +24,9 @@ enum {
     kMsgScanProgress = 'scpr',        // "text" string, "done" bool; from the library scan also
                                       // "scan" true, "processed" and "total" int32
     kMsgArtReady = 'arrd',            // "key" string, "path" string
+    // Round player and controllers on the local network
+    kMsgRound = 'rndV',
+    kMsgSharedControl = 'shCt',       // "action" (Sharing::Action), "value" int64
     // UI actions
     kMsgPlayPause = 'play',
     kMsgStop = 'stop',

@@ -2,6 +2,8 @@
 // this file with src/core on any system with a C++17 compiler.
 #include "core/ArtistLinks.h"
 #include "core/Http.h"
+#include "core/Json.h"
+#include "core/Sharing.h"
 #include "core/MediaServer.h"
 #include "core/Sonos.h"
 #include "core/AirPlay.h"
@@ -1137,6 +1139,84 @@ void TestCast()
     CHECK(!cast::Decode(std::string("\x32\x05" "ab", 4), back));
 }
 
+void TestSharing()
+{
+    Library library(":memory:");
+    std::string error;
+    CHECK(library.Open(error));
+    std::vector<Track> tracks(103);
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        tracks[i].uri = "/private/music/" + std::to_string(i);
+        tracks[i].artist = i == 0 ? "Search & Find" : "Artist";
+        tracks[i].title = "Song " + std::to_string(i);
+        tracks[i].album = "An album";
+        tracks[i].durationMs = 360000;
+    }
+    auto ids = library.UpsertTracks(tracks, true);
+    std::atomic<int> action{-1};
+    std::atomic<int64_t> value{-1};
+    Sharing server(library, [&] {
+        return Sharing::Playback{"paused", ids.front(), 123, 360000, 0.5f};
+    }, [&](Sharing::Action a, int64_t v) {
+        action = a;
+        value = v;
+        return true;
+    });
+    CHECK(!server.Running());
+    CHECK(server.Start(error, 0));
+    std::string base = "http://127.0.0.1:" + std::to_string(server.Port());
+    std::string code = server.Code();
+    CHECK(code.size() == 12);
+    std::vector<std::string> auth{"Authorization: Bearer " + code};
+    auto page = Http::Get(base + "/");
+    CHECK(page.ok() && page.body.find("Amp Remote") != std::string::npos);
+    CHECK(page.body.find(code) == std::string::npos);
+    CHECK(Http::Get(base + "/v1/state").status == 401);
+    CHECK(Http::Get(base + "/v1/tracks", {"Authorization: Bearer wrong"}).status == 401);
+    CHECK(Http::Post(base + "/v1/play", "", {}).status == 401);
+    CHECK(Http::Get(base + "/v1/play", auth).status == 404);
+    CHECK(action == -1);
+    auto get = [&](const std::string& path) {
+        auto response = Http::Get(base + "/v1/" + path, auth);
+        CHECK(response.ok() && response.body.find("/private/") == std::string::npos);
+        return Json::parse(response.body, nullptr, false);
+    };
+    Json state = get("state");
+    CHECK(state["count"] == 103 && state["state"] == "paused" && state["positionMs"] == 123);
+    CHECK(state["track"]["id"] == ids.front() && state["track"]["title"] == "Song 0");
+    CHECK(get("tracks")["tracks"].size() == 100);
+    CHECK(get("tracks?offset=100")["tracks"].size() == 3);
+    CHECK(get("tracks?q=search+%26+find")["total"] == 1);
+    CHECK(get("tracks?q=missing")["tracks"].empty());
+    CHECK(Http::Get(base + "/v1/tracks?offset=-1", auth).status == 400);
+    CHECK(Http::Get(base + "/v1/tracks?q=%ZZ", auth).status == 400);
+
+    auto post = [&](const std::string& path) {
+        return Http::Post(base + "/v1/" + path, "", auth).status;
+    };
+    CHECK(post("seek/360001") == 400);
+    CHECK(post("volume/101") == 400);
+    CHECK(post("play/1bad") == 400);
+    CHECK(post("play/999999") == 404);
+    CHECK(action == -1);
+    CHECK(post("play/" + std::to_string(ids.back())) == 202 && action == Sharing::PlayTrack && value == ids.back());
+    CHECK(post("queue/" + std::to_string(ids[1])) == 202 && action == Sharing::QueueTrack && value == ids[1]);
+    CHECK(post("seek/12345") == 202 && action == Sharing::Seek && value == 12345);
+    CHECK(post("volume/50") == 202 && action == Sharing::Volume && value == 50);
+    CHECK(post("pause") == 202 && action == Sharing::Pause);
+    CHECK(post("play") == 202 && action == Sharing::Play);
+    CHECK(post("previous") == 202 && action == Sharing::Previous);
+    CHECK(post("next") == 202 && action == Sharing::Next);
+    CHECK(post("stop") == 202 && action == Sharing::StopPlayback);
+    server.Stop();
+    CHECK(!server.Running() && server.Code().empty());
+    CHECK(server.Start(error, 0));
+    CHECK(server.Code() != code);
+    base = "http://127.0.0.1:" + std::to_string(server.Port());
+    CHECK(Http::Get(base + "/v1/state", auth).status == 401);
+    server.Stop();
+}
+
 void TestMediaServer()
 {
     char folder[] = "/tmp/amp-media-XXXXXX";
@@ -1194,6 +1274,7 @@ int main()
     TestAirPlay();
     TestCast();
     TestMediaServer();
+    TestSharing();
     if (gFailures) {
         fprintf(stderr, "%d check(s) failed\n", gFailures);
         return 1;

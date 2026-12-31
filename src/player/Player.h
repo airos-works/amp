@@ -5,6 +5,7 @@
 #include "Messages.h"
 #include "RemoteOutput.h"
 #include "core/Queue.h"
+#include "core/Sharing.h"
 #include <Messenger.h>
 #include <atomic>
 #include <functional>
@@ -53,6 +54,7 @@ public:
     PlayerState State() const { return fState; }
     int64_t CurrentTrack() const { return fCurrentTrack; }
     int64_t PositionMs();
+    Sharing::Playback Snapshot();
     int64_t DurationMs() const { return fDurationMs; }
     std::vector<int64_t> QueueTracks();
 

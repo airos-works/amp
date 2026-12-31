@@ -4,6 +4,7 @@
 #include "core/ImageCache.h"
 #include "core/Library.h"
 #include "core/Scanner.h"
+#include "core/Sharing.h"
 #include "core/Settings.h"
 #include "player/MiniDisc.h"
 #include "player/Player.h"
@@ -30,6 +31,7 @@ public:
     Settings& GetSettings() { return *fSettings; }
     ImageCache& Images() { return *fImages; }
     ArtStore& Art() { return *fArt; }
+    Sharing& Remote() { return *fSharing; }
     Player& GetPlayer() { return *fPlayer; }
     MiniDiscManager& MiniDisc() { return *fMiniDisc; }
     MainWindow* Window() { return fWindow; }
@@ -54,6 +56,8 @@ private:
     std::unique_ptr<Player> fPlayer;
     std::unique_ptr<Scanner> fScanner;
     std::unique_ptr<MiniDiscManager> fMiniDisc;
+    BMessenger fController;
+    std::unique_ptr<Sharing> fSharing;
     MainWindow* fWindow = nullptr;
 };
 

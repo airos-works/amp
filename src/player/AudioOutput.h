@@ -32,7 +32,7 @@ public:
     bool Playing() const { return fPlaying; }
 
     // Blocking producer call: returns false when aborted by Flush()/Close() while waiting.
-    bool Write(const int16_t* frames, size_t frameCount);
+    bool Write(const int16_t* frames, size_t frameCount, const std::atomic<int64_t>& seekTo);
     void Flush();
     void AbortWriters();
     size_t BufferedFrames();

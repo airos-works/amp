@@ -343,6 +343,16 @@ RepeatMode Player::Repeat()
     return fQueue.Repeat();
 }
 
+Sharing::Playback Player::Snapshot()
+{
+    // Keep the track, length and playhead together across an automatic advance.
+    std::lock_guard<std::recursive_mutex> lock(fMutex);
+    if (fState == kStopped)
+        return {"stopped", 0, 0, 0, OutputVolume()};
+    return {fState == kPlaying ? "playing" : "paused", fCurrentTrack, PositionMs(),
+        fDurationMs, OutputVolume()};
+}
+
 int64_t Player::PositionMs()
 {
     if (fState == kStopped)

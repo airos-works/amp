@@ -51,6 +51,7 @@ public:
     int64_t ArtistIdFor(const std::string& name) const;
     std::vector<int64_t> SearchTracks(const std::string& query) const;
     size_t TrackCount() const;
+    size_t IndexedTrackCount() const; // excludes partial scan batches until they are browsable
     int64_t TotalDurationMs() const;
     int64_t TotalBytes() const;
 

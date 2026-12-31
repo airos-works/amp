@@ -26,9 +26,10 @@ public:
     void MouseUp(BPoint where) override;
 
 private:
-    enum Hot { kNone, kAdd, kShuffle, kRepeat, kSettings, kMiniDisc };
+    enum Hot { kNone, kAdd, kShuffle, kRepeat, kSettings, kMiniDisc, kRound };
     Hot HitTest(BPoint where) const;
     BRect ButtonRect(int index) const;
+    BRect RoundRect() const;
     BRect SettingsRect() const;
     BRect MiniDiscRect() const;
     void DrawButtonFace(BRect r, bool on);

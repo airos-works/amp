@@ -397,6 +397,12 @@ size_t Library::TrackCount() const
     return fTracks.size();
 }
 
+size_t Library::IndexedTrackCount() const
+{
+    std::lock_guard<std::recursive_mutex> lock(fMutex);
+    return fTrackOrder.size();
+}
+
 int64_t Library::TotalDurationMs() const
 {
     std::lock_guard<std::recursive_mutex> lock(fMutex);

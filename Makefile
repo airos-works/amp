@@ -13,7 +13,7 @@ CORE_OBJ = $(CORE:%.cpp=$(BUILD)/%.o)
 PLAYER_OBJ = $(PLAYER:%.cpp=$(BUILD)/%.o)
 UI_OBJ = $(UI:%.cpp=$(BUILD)/%.o)
 CORE_LIBS = -lcurl -lssl -lcrypto -lsqlite3 -ltag -lnetwork -lpthread
-LIBS = -lbe -lmedia -ldevice -ltranslation -ltracker -llocalestub -lbluetooth $(CORE_LIBS)
+LIBS = -lbe -lgame -lmedia -ldevice -ltranslation -ltracker -llocalestub -lbluetooth $(CORE_LIBS)
 .PHONY: all core player package clean icon check mdtool scantool labeltool sonostool speakertool
 # The Quick Look add-on (src/quicklook): the local decoder and the output built again as
 # position independent code for air/OS's quick_look_server. Needs the Quick Look headers and

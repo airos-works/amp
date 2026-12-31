@@ -92,6 +92,13 @@ BRect StatusBarView::MiniDiscRect() const
     return BRect(settings.left - 8 - kMiniDiscButtonWidth, settings.top, settings.left - 8, settings.bottom);
 }
 
+BRect StatusBarView::RoundRect() const
+{
+    BRect r = ButtonRect(3);
+    r.right = r.left + 96;
+    return r;
+}
+
 BRect StatusBarView::SettingsRect() const
 {
     BRect bounds = Bounds();
@@ -132,9 +139,18 @@ void StatusBarView::Draw(BRect updateRect)
     BString center = fTransient.IsEmpty() ? fSummary : fTransient;
     // the MiniDisc and Settings buttons own the right-hand end: keep the summary clear of them
     float centerRight = (fMiniDiscVisible ? MiniDiscRect().left : SettingsRect().left) - 24;
-    if (centerRight < 120)
-        centerRight = 120;
-    DrawTruncated(this, center.String(), BRect(120, 0, centerRight, bounds.bottom), B_ALIGN_CENTER, 0);
+    float centerLeft = 120;
+    if (centerRight > RoundRect().right) {
+        DrawButtonFace(RoundRect(), fPressed == kRound);
+        SetHighColor(fPressed == kRound ? colors.buttonOnGlyph : colors.toolbarText);
+        SetDrawingMode(B_OP_OVER);
+        DrawTruncated(this, "Round Player", RoundRect(), B_ALIGN_CENTER, 0);
+        SetDrawingMode(B_OP_COPY);
+        SetHighColor(colors.toolbarText);
+        centerLeft = RoundRect().right + 12;
+    }
+    if (centerRight > centerLeft)
+        DrawTruncated(this, center.String(), BRect(centerLeft, 0, centerRight, bounds.bottom), B_ALIGN_CENTER, 0);
     DrawSettingsButton();
     if (fMiniDiscVisible)
         DrawMiniDiscButton();
@@ -197,6 +213,9 @@ StatusBarView::Hot StatusBarView::HitTest(BPoint where) const
     for (int i = 0; i < 3; i++)
         if (ButtonRect(i).Contains(where))
             return (Hot)(i + 1);
+    if (RoundRect().Contains(where)
+        && (fMiniDiscVisible ? MiniDiscRect().left : SettingsRect().left) - 24 > RoundRect().right)
+        return kRound;
     if (SettingsRect().Contains(where))
         return kSettings;
     if (fMiniDiscVisible && fMiniDiscEnabled && MiniDiscRect().Contains(where))
@@ -221,6 +240,8 @@ void StatusBarView::MouseUp(BPoint where)
             Window()->PostMessage(kMsgNewPlaylist);
         else if (fPressed == kShuffle)
             Window()->PostMessage(kMsgToggleShuffle);
+        else if (fPressed == kRound)
+            Window()->PostMessage(kMsgRound);
         else if (fPressed == kRepeat)
             Window()->PostMessage(kMsgToggleRepeat);
         else if (fPressed == kMiniDisc) {

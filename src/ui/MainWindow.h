@@ -34,6 +34,7 @@ namespace amp {
 
 class NowPlayingCover;
 class MobileOutputButton;
+class RoundView;
 
 class MainWindow : public BWindow {
 public:
@@ -52,6 +53,12 @@ public:
 
 private:
     void BuildMenu();
+    void SetRound(bool enabled);
+    void SharedControl(BMessage* message);
+    void ScreenChanged(BRect frame, color_space mode) override;
+    RoundView* fRound;
+    BRect fBeforeRound;
+    bool fRoundShown = false;
     void ReloadContent();
     void ReloadSidebar();
     void UpdateSummary(const std::vector<int64_t>& tracks);

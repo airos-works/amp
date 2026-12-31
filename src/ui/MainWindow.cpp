@@ -5,6 +5,7 @@
 
 #include "App.h"
 #include "NameDialog.h"
+#include "RoundView.h"
 #include "SettingsWindow.h"
 #include "Theme.h"
 #include "core/ArtistLinks.h"
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <set>
 #include <thread>
@@ -426,7 +428,10 @@ MainWindow::MainWindow(BRect frame)
     fFrame = new mk::WoodFrame("library-frame", stage);
     fMobileTop->Hide();
     fMobileBottom->Hide();
+    fRound = new RoundView();
+    fRound->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
+        .Add(fRound)
         .Add(fMobileTop)
         .Add(fToolbar)
         .Add(fFrame)
@@ -445,8 +450,51 @@ MainWindow::MainWindow(BRect frame)
     fSidebar->Select(fSource.c_str(), 0);
     ReloadContent();
     BMobileKit::PrepareWindow(this, [this](bool mobile) { SetMobile(mobile); });
+    monitor_info info{};
+    if (screen.GetMonitorInfo(&info) == B_OK && strncmp(info.name, "WS070Round", sizeof(info.name)) == 0)
+        SetRound(true);
     // the speakers are ready in the list by the time it is first opened
     FindSpeakers();
+}
+
+void MainWindow::SetRound(bool enabled)
+{
+    if (fRoundShown == enabled || fMobile)
+        return;
+    fRoundShown = enabled;
+    fRound->Reset();
+    if (enabled) {
+        fBeforeRound = Frame();
+        fToolbar->Hide();
+        fFrame->Hide();
+        fStatus->Hide();
+        fRound->Show();
+        SetLook(B_NO_BORDER_WINDOW_LOOK);
+        SetSizeLimits(0, B_SIZE_UNLIMITED, 0, B_SIZE_UNLIMITED);
+        BRect screen = BScreen(this).Frame();
+        MoveTo(screen.LeftTop());
+        ResizeTo(screen.Width(), screen.Height());
+        fRound->MakeFocus();
+        UpdateNowPlaying();
+    } else {
+        fRound->Hide();
+        fToolbar->Show();
+        fFrame->Show();
+        fStatus->Show();
+        SetLook(B_TITLED_WINDOW_LOOK);
+        MoveTo(fBeforeRound.LeftTop());
+        ResizeTo(fBeforeRound.Width(), fBeforeRound.Height());
+        fTrackList->MakeFocus(true);
+    }
+}
+
+void MainWindow::ScreenChanged(BRect frame, color_space mode)
+{
+    BWindow::ScreenChanged(frame, mode);
+    if (fRoundShown) {
+        MoveTo(frame.LeftTop());
+        ResizeTo(frame.Width(), frame.Height());
+    }
 }
 
 bool MainWindow::PlayerPageShown() const
@@ -473,6 +521,8 @@ void MainWindow::SetMobile(bool mobile)
 {
     if (mobile == fMobile)
         return;
+    if (mobile && fRoundShown)
+        SetRound(false);
     fMobile = mobile;
     if (mobile) {
         fDesktopFrame = Frame();
@@ -761,6 +811,7 @@ void MainWindow::BuildMenu()
     BMessage* grid = new BMessage(kMsgViewMode);
     grid->AddInt32("mode", 2);
     view->AddItem(new BMenuItem("as Grid", grid, '3'));
+    view->AddItem(new BMenuItem("Round Player", new BMessage(kMsgRound), 'D'));
     bar->AddItem(view);
     // The menu bar is hidden behind the toolbar in the iTunes look; keep it for shortcuts only.
     bar->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 0));
@@ -792,7 +843,7 @@ bool MainWindow::QuitRequested()
 
 void MainWindow::SaveGeometry()
 {
-    BRect frame = fMobile ? fDesktopFrame : Frame();
+    BRect frame = fMobile ? fDesktopFrame : fRoundShown ? fBeforeRound : Frame();
     App()->GetSettings().Modify([&](SettingsData& d) {
         d.windowX = (int)frame.left;
         d.windowY = (int)frame.top;
@@ -803,7 +854,7 @@ void MainWindow::SaveGeometry()
         d.selectedSource = fSource == "playlist" || fSource == "playlists" || fSource == "minidisc" ? "music" : fSource;
         // the split item is the scroll view (list plus scroll bar), not the list alone
         BView* sidebarItem = fSidebar->Parent() ? fSidebar->Parent() : fSidebar;
-        if (!fMobile) d.sidebarWidth = (int)sidebarItem->Frame().Width();
+        if (!fMobile && !fRoundShown) d.sidebarWidth = (int)sidebarItem->Frame().Width();
         d.volume = App()->GetPlayer().Volume();
         d.shuffle = App()->GetPlayer().Shuffle();
         d.repeat = (int)App()->GetPlayer().Repeat();
@@ -934,6 +985,8 @@ void MainWindow::ReloadContent()
 {
     Library& library = App()->GetLibrary();
     fLastReload = system_time();
+    if (fRoundShown && fPlayerState == kStopped)
+        fRound->Invalidate();
     fLibraryDirty = false;
     fToolbar->SetViewMode(CurrentViewMode());
     fToolbar->SetViewButtonsShown(ViewModeApplies());
@@ -1242,6 +1295,11 @@ void MainWindow::UpdateNowPlaying()
     else
         fMobileDisplay->SetText(title.String(), artist.String(), album.String());
     fNowPlayingArt = fPlayerState == kStopped ? ArtRequest() : art;
+    if (fRoundShown) {
+        fRound->SetTrack(title, artist, album, fNowPlayingArt, fPlayerState);
+        fRound->SetProgress(fPlayerState == kStopped ? 0 : player.PositionMs(),
+            fPlayerState == kStopped ? 0 : player.DurationMs());
+    }
     UpdateMobileArtwork();
     if (fPlayerState == kStopped)
         fCover->SetTrack(fNowPlayingArt, "", "", "");
@@ -1417,11 +1475,56 @@ BString MainWindow::QualityFor(int64_t trackId)
     return track ? QualityLabel(track->lossless, track->bitrate).c_str() : "";
 }
 
+// Playback changes run on the same looper as local presses. Recheck play/pause
+// here so two clients asking for the same state never toggle each other back.
+void MainWindow::SharedControl(BMessage* message)
+{
+    Player& player = App()->GetPlayer();
+    int64 value = message->GetInt64("value", 0);
+    switch (message->GetInt32("action", -1)) {
+        case Sharing::Play:
+            if (player.State() != kPlaying)
+                player.PlayPause();
+            if (player.State() == kStopped && player.QueueTracks().empty())
+                player.PlayTracks(App()->GetLibrary().AllTrackIds(), 0);
+            break;
+        case Sharing::Pause:
+            if (player.State() == kPlaying)
+                player.PlayPause();
+            break;
+        case Sharing::Previous: player.Previous(); break;
+        case Sharing::Next: player.Next(); break;
+        case Sharing::StopPlayback: player.Stop(); break;
+        case Sharing::Seek: player.Seek(std::min<int64>(value, player.DurationMs())); break;
+        case Sharing::Volume: {
+            float volume = value / 100.f;
+            player.SetVolume(volume);
+            fToolbar->SetVolume(volume);
+            fMobileVolume->SetValue(value * 10);
+            break;
+        }
+        case Sharing::PlayTrack: {
+            auto ids = App()->GetLibrary().AllTrackIds();
+            auto chosen = std::find(ids.begin(), ids.end(), value);
+            if (chosen != ids.end())
+                player.PlayTracks(ids, chosen - ids.begin());
+            break;
+        }
+        case Sharing::QueueTrack: player.EnqueueNext({value}); break;
+    }
+}
+
 void MainWindow::MessageReceived(BMessage* message)
 {
     Player& player = App()->GetPlayer();
     Library& library = App()->GetLibrary();
     switch (message->what) {
+        case kMsgRound:
+            SetRound(!fRoundShown);
+            break;
+        case kMsgSharedControl:
+            SharedControl(message);
+            break;
         case kMsgMobileCover:
             ShowPlayerPage(!PlayerPageShown());
             break;
@@ -1496,9 +1599,11 @@ void MainWindow::MessageReceived(BMessage* message)
             break;
         case kMsgPlayPause:
             player.PlayPause();
-            if (player.State() == kStopped && !player.QueueTracks().empty())
-                break;
-            if (player.State() == kStopped) {
+            if (player.State() == kStopped && player.QueueTracks().empty()) {
+                if (fRoundShown) {
+                    player.PlayTracks(library.AllTrackIds(), 0);
+                    break;
+                }
                 // nothing queued: play the current view from the selection
                 TrackListView* list = fSource == "artists" ? fArtists->TrackList() : fTrackList;
                 std::vector<int64_t> tracks = list->Tracks();
@@ -1765,14 +1870,18 @@ void MainWindow::MessageReceived(BMessage* message)
             message->FindInt64("track", &track);
             if (track != fNowPlayingTrack || player.State() != fPlayerState)
                 UpdateNowPlaying();
+            if (fRoundShown && track == fNowPlayingTrack && fPlayerState != kStopped)
+                fRound->SetProgress(position, duration);
             fMobileDisplay->SetProgress(position * 1000, duration * 1000);
             fToolbar->SetProgress(position, duration);
             break;
         }
         case kMsgPlayerError: {
             const char* error = nullptr;
-            if (message->FindString("error", &error) == B_OK)
+            if (message->FindString("error", &error) == B_OK) {
                 fStatus->SetTransient(error);
+                fRound->Status(error);
+            }
             UpdateNowPlaying();
             break;
         }
@@ -1795,9 +1904,11 @@ void MainWindow::MessageReceived(BMessage* message)
             message->FindString("text", &text);
             message->FindBool("done", &done);
             fStatus->SetTransient(text ? text : "", done ? 6 : 0);
-            if (message->GetBool("scan", false))
+            if (message->GetBool("scan", false)) {
+                fRound->Status(done ? "" : text);
                 LibraryScanProgress(text ? text : "", done, message->GetInt32("processed", 0),
                     message->GetInt32("total", 0));
+            }
             break;
         }
         case kMsgLibraryChanged:
@@ -1819,6 +1930,8 @@ void MainWindow::MessageReceived(BMessage* message)
             }
             break;
         case kMsgArtReady:
+            if (fRoundShown)
+                fRound->ArtworkChanged(message->GetString("key", ""));
             fCover->Invalidate();
             UpdateMobileArtwork();
             fToolbar->ArtworkChanged();

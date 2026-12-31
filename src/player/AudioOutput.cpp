@@ -200,13 +200,16 @@ bigtime_t AudioOutput::Latency() const
     return fPlayer ? fPlayer->Latency() : 0;
 }
 
-bool AudioOutput::Write(const int16_t* frames, size_t frameCount)
+bool AudioOutput::Write(const int16_t* frames, size_t frameCount, const std::atomic<int64_t>& seekTo)
 {
     size_t written = 0;
     while (written < frameCount) {
         std::unique_lock<std::mutex> lock(fMutex);
-        fSpace.wait_for(lock, std::chrono::milliseconds(200), [this] { return fAbort || fCount < fCapacity; });
-        if (fAbort)
+        // A paused device never drains the ring. Give the decoder a chance to
+        // handle a pending seek even when the ring stays full.
+        fSpace.wait_for(lock, std::chrono::milliseconds(200),
+            [&] { return fAbort || seekTo >= 0 || fCount < fCapacity; });
+        if (fAbort || seekTo >= 0)
             return false;
         if (fCount >= fCapacity)
             continue;

@@ -10,6 +10,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <memory>
 #include <set>
 #include <thread>
 
@@ -27,6 +28,9 @@ public:
     // Returns a cached scaled bitmap or nullptr. When nullptr and `request` is given, the image
     // is fetched/loaded in the background and kMsgArtReady is posted when it becomes available.
     BBitmap* Get(const ArtKey& key, int size, const ArtRequest* request);
+    // Pin the full-size backdrop while drawing. At 1080 square a single
+    // bitmap can be 4.5 MiB, so keep just the current one outside the thumbnail LRU.
+    std::shared_ptr<BBitmap> Backdrop(const ArtRequest& request);
     // Builds the fetch request for an album/artist key.
     ArtRequest RequestFor(const ArtKey& key, const std::string& artist, const std::string& album,
         const std::string& localHint, bool artistImage);
@@ -47,6 +51,8 @@ private:
     std::mutex fMutex;
     std::map<std::string, Entry> fBitmaps;      // "key@size"
     std::list<std::string> fLru;
+    std::shared_ptr<BBitmap> fBackdrop;
+    ArtKey fBackdropKey;
     std::set<std::string> fLoading;
     std::set<std::string> fFailed;              // "key@size" whose file could not be decoded
     std::deque<std::pair<ArtKey, int>> fQueue;
