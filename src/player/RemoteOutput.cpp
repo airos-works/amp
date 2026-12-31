@@ -1,5 +1,7 @@
 #include "RemoteOutput.h"
 #include "AirPlayOutput.h"
+#include "AmpOutput.h"
+#include "core/AmpPeer.h"
 #include "CastOutput.h"
 #include "Messages.h"
 #include "SonosOutput.h"
@@ -14,6 +16,8 @@ std::unique_ptr<RemoteOutput> RemoteOutput::Create(const RemoteDevice& device,
     const std::shared_ptr<MediaServer>& server, const BMessenger& control, int32 session)
 {
     switch (device.kind) {
+        case RemoteDevice::kAmp:
+            return std::make_unique<AmpOutput>(device, server, control, session);
         case RemoteDevice::kAirPlay:
             return std::unique_ptr<RemoteOutput>(new AirPlayOutput(device, control, session));
         case RemoteDevice::kCast:
@@ -104,6 +108,8 @@ void AddExtra(const char* variable, RemoteDevice::Kind only, std::vector<RemoteD
                     device.uuid = "AIRPLAY_TEST_" + address;
                     device.model = "AirPlay (test)";
                     break;
+                case RemoteDevice::kAmp:
+                    return; // Amp receivers require a live discovery announcement.
                 case RemoteDevice::kCast:
                     device.port = colon == std::string::npos ? 8009 : atoi(address.c_str() + colon + 1);
                     device.deviceId = address;
@@ -136,6 +142,7 @@ void Post(const BMessenger& target, int32 source, const std::vector<RemoteDevice
 
 void RemoteOutput::StartDiscovery(const BMessenger& target)
 {
+    std::thread([target] { Post(target, kSourceAmp, peer::Discover(900), {}); }).detach();
     std::thread([target] {
         std::string error;
         std::vector<RemoteDevice> devices = sonos::Discover(1500, &error);

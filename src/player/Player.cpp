@@ -1,6 +1,10 @@
 #include "Player.h"
+#include "AmpInput.h"
+#include "core/Http.h"
+#include "core/ImageCache.h"
 #include "core/Library.h"
 #include "core/MediaServer.h"
+#include <MediaFile.h>
 #include <Message.h>
 #include <OS.h>
 #include <cstdio>
@@ -118,8 +122,70 @@ void Player::StopEngines()
 {
     fGeneration++;
     fDecoder.Stop();
+    fInput.reset();
+    fStream.clear();
+    fStreamRequest.clear();
     fOutput.SetPlaying(false);
     fOutput.AbortWriters();
+}
+
+// Called on the application looper. Open and probe the sender outside the
+// player lock, so status requests and the window stay responsive.
+void Player::Receive(peer::Stream stream, ImageCache& images, const Sharing& sharing)
+{
+    int generation = fGeneration;
+    if (fOutputState != kOutputLocal || !sharing.Running())
+        return;
+    auto input = std::make_unique<AmpInput>(stream);
+    auto file = std::make_unique<BMediaFile>(input.get());
+    if (!stream.art.empty() && file->InitCheck() == B_OK) {
+        auto art = Http::Peer(stream.Base() + stream.art, {}, false, 5 * 1024 * 1024);
+        if (art.ok() && art.error.empty() && art.contentType.compare(0, 6, "image/") == 0) {
+            // Keep artwork from peers separate from scanner-owned covers.
+            stream.track.art = "peer:" + MakeAlbumArtKey(stream.track.artist, stream.track.album);
+            images.Store(stream.track.art, art.body, art.contentType);
+        }
+    }
+    std::lock_guard<std::recursive_mutex> lock(fMutex);
+    if (generation != fGeneration || fOutputState != kOutputLocal || !sharing.Running())
+        return;
+    StopEngines();
+    fStream = stream.id;
+    fInput = std::move(input);
+    std::string error;
+    if (!fDecoder.Open(file.release(), error)) {
+        EndStream("failed");
+        PostError("Cannot play the Amp stream: " + error);
+        return;
+    }
+    fLibrary.SetIncoming(stream.track);
+    fCurrentTrack = Library::kIncoming;
+    fDurationMs = fDecoder.DurationMs() > 0 ? fDecoder.DurationMs() : stream.track.durationMs;
+    if (stream.start > 0)
+        fDecoder.Seek(stream.start);
+    fOutput.SetPlaying(stream.play);
+    fDecoder.Start();
+    fState = stream.play ? kPlaying : kPaused;
+    PostState();
+}
+
+void Player::EndStream(const char* request)
+{
+    // The sender owns the queue. Leave the final event available until it
+    // polls, even for a track shorter than one polling interval.
+    std::string id = fStream;
+    StopEngines();
+    fStream = id;
+    fStreamRequest = request;
+    fCurrentTrack = 0;
+    SetState(kStopped);
+}
+
+void Player::StopReceiving()
+{
+    std::lock_guard<std::recursive_mutex> lock(fMutex);
+    if (!fStream.empty())
+        Stop();
 }
 
 void Player::StartCurrent()
@@ -219,6 +285,10 @@ void Player::HandleTrackFinished(int generation)
     std::lock_guard<std::recursive_mutex> lock(fMutex);
     if (generation != fGeneration)
         return;
+    if (fInput) {
+        EndStream(fInput->Failed() ? "failed" : "finished");
+        return;
+    }
     if (fQueue.Next(false))
         StartCurrent();
     else {
@@ -270,6 +340,10 @@ void Player::Stop()
 void Player::Next()
 {
     std::lock_guard<std::recursive_mutex> lock(fMutex);
+    if (fInput) {
+        EndStream("next");
+        return;
+    }
     if (fQueue.Empty())
         return;
     if (fQueue.Next(true))
@@ -281,6 +355,13 @@ void Player::Next()
 void Player::Previous()
 {
     std::lock_guard<std::recursive_mutex> lock(fMutex);
+    if (fInput) {
+        if (PositionMs() > 3000)
+            Seek(0);
+        else
+            EndStream("previous");
+        return;
+    }
     if (fQueue.Empty())
         return;
     if (PositionMs() > 3000) {
@@ -347,10 +428,10 @@ Sharing::Playback Player::Snapshot()
 {
     // Keep the track, length and playhead together across an automatic advance.
     std::lock_guard<std::recursive_mutex> lock(fMutex);
-    if (fState == kStopped)
-        return {"stopped", 0, 0, 0, OutputVolume()};
-    return {fState == kPlaying ? "playing" : "paused", fCurrentTrack, PositionMs(),
-        fDurationMs, OutputVolume()};
+    bool stopped = fState == kStopped;
+    return {stopped ? "stopped" : fState == kPlaying ? "playing" : "paused",
+        stopped ? 0 : CurrentTrack(), PositionMs(), stopped ? 0 : DurationMs(),
+        OutputVolume(), fStream, fStreamRequest, fOutputState == kOutputLocal};
 }
 
 int64_t Player::PositionMs()
@@ -388,6 +469,8 @@ void Player::ConnectRemote(const RemoteDevice& device)
         // another room: the song comes back here while the new one answers
         DisconnectLocked(true, std::string());
     }
+    if (!fStream.empty())
+        StopReceiving();
     if (!fServer)
         fServer = std::make_shared<MediaServer>();
     std::string error;
@@ -465,7 +548,8 @@ void Player::HandleRemoteEvent(BMessage* message)
         }
         case kRemoteLoaded: {
             int32 generation = message->GetInt32("generation", -1);
-            if (message->GetBool("initial", false) && fOutputState == kOutputConnecting) {
+            if ((message->GetBool("initial", false) || fRemote->Device().kind == RemoteDevice::kAmp)
+                && fOutputState == kOutputConnecting) {
                 fOutputState = kOutputRemote;
                 PostOutput();
             }
@@ -501,12 +585,28 @@ void Player::HandleRemoteEvent(BMessage* message)
             if (message->GetInt32("generation", -1) != fGeneration)
                 break;
             PlayerState state = (PlayerState)message->GetInt32("state", kStopped);
-            if (state != kStopped && system_time() - fRemoteCommandAt < 2000000)
+            if (state != kStopped && fRemote->Device().kind != RemoteDevice::kAmp
+                && system_time() - fRemoteCommandAt < 2000000)
                 break;
+            if (state == kStopped && fRemote->Device().kind == RemoteDevice::kAmp) {
+                StopEngines();
+                fCurrentTrack = 0;
+            }
             if (fState != kStopped)
                 SetState(state);
             break;
         }
+        case kRemoteNext:
+        case kRemotePrevious:
+            if (message->GetInt32("generation", -1) == fGeneration) {
+                if (message->GetInt32("event", -1) == kRemoteNext)
+                    Next();
+                else {
+                    fQueue.Previous();
+                    StartCurrent();
+                }
+            }
+            break;
         case kRemoteVolume:
             PostOutput();
             break;

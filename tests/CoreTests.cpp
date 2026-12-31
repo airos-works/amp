@@ -1156,24 +1156,48 @@ void TestSharing()
     std::atomic<int> action{-1};
     std::atomic<int64_t> value{-1};
     Sharing server(library, [&] {
-        return Sharing::Playback{"paused", ids.front(), 123, 360000, 0.5f};
-    }, [&](Sharing::Action a, int64_t v) {
+        return Sharing::Playback{"paused", ids.front(), 123, 360000, 0.5f, {}, {}};
+    }, [&](Sharing::Action a, int64_t v, const std::string&) {
         action = a;
         value = v;
         return true;
     });
+    CHECK(peer::LocalAddress("127.0.0.1"));
+    CHECK(!peer::LocalAddress("0.0.0.0") && !peer::LocalAddress("other.invalid"));
+    CHECK(Json::parse(peer::Announcement(peer::kPort))["instance"] == peer::Instance());
+    peer::Stream song;
+    song.id = peer::NewId();
+    song.port = 31000;
+    song.audio = "/amp/0123456789abcdef/1.flac";
+    song.art = "/amp/0123456789abcdef/2.jpg";
+    song.track.sizeBytes = 350000;
+    song.track.title = "First café";
+    song.start = 12000;
+    song.play = false;
+    std::atomic<bool> received{false};
+    server.onStream = [&](const peer::Stream& incoming) {
+        received = incoming.Base() == "http://127.0.0.1:31000" && incoming.id == song.id
+            && incoming.track.title == song.track.title && incoming.art == song.art
+            && incoming.start == 12000 && !incoming.play;
+        return true;
+    };
     CHECK(!server.Running());
     CHECK(server.Start(error, 0));
     std::string base = "http://127.0.0.1:" + std::to_string(server.Port());
-    std::string code = server.Code();
-    CHECK(code.size() == 12);
-    std::vector<std::string> auth{"Authorization: Bearer " + code};
+    std::vector<std::string> auth{peer::kHeader};
     auto page = Http::Get(base + "/");
     CHECK(page.ok() && page.body.find("Amp Remote") != std::string::npos);
-    CHECK(page.body.find(code) == std::string::npos);
-    CHECK(Http::Get(base + "/v1/state").status == 401);
-    CHECK(Http::Get(base + "/v1/tracks", {"Authorization: Bearer wrong"}).status == 401);
-    CHECK(Http::Post(base + "/v1/play", "", {}).status == 401);
+    CHECK(Http::Get(base + "/v1/state").status == 403);
+    CHECK(Http::Get(base + "/v1/tracks", {peer::kHeader, "Host: other.invalid"}).status == 403);
+    CHECK(Http::Post(base + "/v1/play", "", {peer::kHeader, "Origin: http://other.invalid"}).status == 403);
+    CHECK(Http::Post(base + "/v1/play", "", {}).status == 403);
+    CHECK(Http::Peer(base + "/v1/stream", {peer::kHeader, "X-Amp-Stream: " + song.Encode()}, true).status == 202);
+    CHECK(received);
+    for (auto path : {"/amp/0123456789abcdef/../file", "http://other.invalid/song", "/private/file"}) {
+        song.audio = path;
+        CHECK(Http::Peer(base + "/v1/stream", {peer::kHeader, "X-Amp-Stream: " + song.Encode()}, true).status == 400);
+    }
+    CHECK(Http::Peer(base + "/v1/stop", {peer::kHeader, "X-Amp-Current: old"}, true).status == 409);
     CHECK(Http::Get(base + "/v1/play", auth).status == 404);
     CHECK(action == -1);
     auto get = [&](const std::string& path) {
@@ -1209,11 +1233,10 @@ void TestSharing()
     CHECK(post("next") == 202 && action == Sharing::Next);
     CHECK(post("stop") == 202 && action == Sharing::StopPlayback);
     server.Stop();
-    CHECK(!server.Running() && server.Code().empty());
+    CHECK(!server.Running());
     CHECK(server.Start(error, 0));
-    CHECK(server.Code() != code);
     base = "http://127.0.0.1:" + std::to_string(server.Port());
-    CHECK(Http::Get(base + "/v1/state", auth).status == 401);
+    CHECK(Http::Get(base + "/v1/state", auth).ok());
     server.Stop();
 }
 
@@ -1236,6 +1259,12 @@ void TestMediaServer()
     CHECK(server.Publish(path) == urlPath);
     CHECK(urlPath.size() > 10 && urlPath.compare(urlPath.size() - 5, 5, ".flac") == 0);
     std::string base = "http://127.0.0.1:" + std::to_string(server.Port());
+    std::string link = server.PublishFor(path, "127.0.0.1");
+    CHECK(link != urlPath && Http::Peer(base + link, {"Range: bytes=0-3"}, false, 4).body == "fLaC");
+    CHECK(Http::Peer(base + link, {}, false, 4).status == 0);
+    CHECK(Http::Get(base + server.PublishFor(path, "192.0.2.4")).status == 404);
+    server.Retire(link);
+    CHECK(Http::Get(base + link).status == 404);
     HttpResponse whole = Http::Get(base + urlPath, {}, 5);
     CHECK(whole.status == 200 && whole.body == "fLaC0123456789" && whole.contentType == "audio/flac");
     HttpResponse range = Http::Get(base + urlPath, {"Range: bytes=4-7"}, 5);

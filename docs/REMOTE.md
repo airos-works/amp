@@ -13,25 +13,40 @@ seconds. Tap it again to go back. Choose **Remote → Rescan** to scan the
 configured library folders again, for example after mounting a music share.
 Add folders in the desktop's Settings window.
 
-## Connect a phone or computer
+## Play on another Amp
 
-1. Choose **Remote → Start sharing** on the player.
-2. On the same network, open the displayed HTTP address in a browser.
-3. Enter the 12-character access code. Spaces and case don't matter in the browser.
-4. Tap **Done** on the player. You can reopen **Remote** to see the code again.
+1. On the receiving Amp, choose **This Computer** as the output. In Round Player,
+   tap **Remote → Start sharing**. Note the player name and address.
+2. In the sending Amp, open the output picker beside the volume slider. Select
+   the player marked **Amp**. A playing or paused song moves to the receiver
+   at its current position. You can also select the player before starting a song.
+3. Choose songs as usual on the sender. Keep it running so the receiver can
+   fetch audio and cover art. The receiver needs no access to the sender's
+   library folders. Incoming songs stay out of its library.
+4. Use either player to pause, resume, seek, skip or change volume. The sender
+   owns the queue, shuffle and repeat. Choose **This Computer** on the sender
+   to bring playback back. Playing a library song on the receiver takes over
+   from the incoming stream.
 
+Both players need a version of Amp with network playback. If the receiver
+doesn't appear, reopen the picker and check that the devices can exchange
+IPv4 broadcasts. The receiver uses UDP and TCP port 8790. It also connects
+back to a temporary TCP port on the sender to read the selected track.
+
+## Browse the receiver's library
+
+With sharing on, open the numeric HTTP address shown in **Remote** in a
+browser on the same network. Tap **Done** on the player to see the music again.
 The browser shows the current song, position and volume. Search for a title,
 artist or album, tap a song to play from that point in library order, or use
-**Play next** to insert it after the current song. Audio plays on Amp's selected
-output. The remote only has access to metadata and playback controls.
+**Play next** to insert it into the receiver's own queue. Audio plays on Amp's
+selected output.
 
-**Use a trusted private network.** The service listens on all IPv4 interfaces.
-HTTP carries the code and metadata in clear text. Keep the port off the internet.
-Every controller with the code has the same access. The browser keeps its code
-in memory until you disconnect or reload. **Stop sharing** disconnects all
-controllers and revokes the code. Each start generates a new code. Sharing
-continues when you return to the desktop and ends when you quit Amp. It is off
-at launch.
+**Use a trusted private network.** Anyone on a directly connected IPv4 subnet
+can see the library, control playback and send songs without a PIN. Connections
+from other networks are refused. HTTP is unencrypted. Sharing starts off,
+continues when you return to the desktop and ends when you quit Amp.
+**Remote → Stop sharing** closes the service and stops incoming playback.
 
 ## Amp Remote protocol v1
 
@@ -43,9 +58,10 @@ Use the address on the player directly or discover players via UDP.
 
 Send the ASCII bytes `AMP/1 DISCOVER` without a newline to broadcast port 8790.
 Each available player replies to the sending socket with a UTF-8 JSON object
-like `{"service":"amp","version":1,"name":"Living Room","port":8790}`.
-Use the source IPv4 address of the datagram. Discovery is optional and
-unauthenticated. Confirm the address against the screen before entering a code.
+like `{"service":"amp","version":1,"name":"Living Room","port":8790,"instance":"aabbccddeeff00112233445566778899","stream":1}`.
+Use the source IPv4 address of the datagram. The random instance ID lasts
+until Amp exits. Ignore your own instance and duplicate replies. A value of
+1 for `stream` indicates support for Amp playback.
 
 ```python
 import json, socket, time
@@ -67,9 +83,10 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
 
 ### HTTP
 
-Send `Authorization: Bearer CODE` on every API request, using the uppercase
-code without spaces. Read responses use UTF-8 JSON. Commands use POST with an
-empty body. A 202 response means Amp queued the operation on the window looper.
+Send `X-Amp-Remote: 1` on every API request. Use the receiver's numeric
+IPv4 address and port as the HTTP host. Browser requests must be same-origin.
+Read responses use UTF-8 JSON. Commands use POST with an empty body.
+A 202 response means Amp queued the operation.
 Read state again to observe the result. The browser polls roughly once per second.
 
 | Request | Result |
@@ -84,8 +101,33 @@ Read state again to observe the result. The browser polls roughly once per secon
 | `POST /v1/volume/{percent}` | Set output volume to an integer from 0 to 100 |
 
 Each track carries `id`, `title`, `artist`, `album`, `number`, `disc` and
-`durationMs`. IDs are local to the player's library. The service never accepts
-file paths or returns song files. Refresh search results when a scan finishes.
+`durationMs`. IDs are local to the player's library. The control service
+never returns song files. Refresh search results when a scan finishes.
 
-Invalid parameters return 400, missing or incorrect codes 401, missing songs
-or routes 404 and unavailable command delivery 503.
+### Sending a track
+
+Check that `GET /v1/state` returns the discovered `instance` and
+`receiving: true`. Send `POST /v1/stream` with an `X-Amp-Stream` header
+containing compact ASCII JSON. Escape non-ASCII text. Keep the entire HTTP
+request within 8192 bytes.
+
+```json
+{"id":"0123456789abcdef0123456789abcdef","port":41012,"audio":"/amp/0011223344556677/1.flac","art":"","size":12451900,"title":"First Light","artist":"Example","album":"Morning","duration":183000,"start":0,"play":true}
+```
+
+Each song gets a fresh ID of 32 lowercase hex digits. Times are milliseconds
+and size is in bytes. Amp derives the sender's IPv4 address from the connection.
+The audio and optional art links use `/amp/<16 lowercase hex digits>/<number>`
+with an optional file extension. Amp requests audio using HTTP byte ranges
+and expects 206 responses. The sender limits these links to the selected
+receiver and retires them when the song changes or the session ends.
+
+Poll state until `stream` matches the song ID. The incoming track has
+library ID -1. Include `X-Amp-Current` with the song ID on transport commands
+to avoid acting on a replacement song. A nonempty `request` reports
+`next`, `previous`, `finished` or `failed`. Process it once for that ID.
+If the stream ID changes, release the old song without stopping the new one.
+
+Invalid parameters return 400, missing client headers or disallowed origins
+403, missing songs or routes 404, a changed stream or busy output 409 and
+unavailable command delivery 503.

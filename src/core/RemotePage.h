@@ -11,7 +11,7 @@ body{margin:auto;padding:24px 18px;max-width:850px;background:#111820;color:#f7f
 header,.row,nav{display:flex;align-items:center;gap:10px}
 header,nav{justify-content:space-between}
 h1{font-size:20px}h2{margin:0 0 4px;overflow-wrap:anywhere}
-section,form{border-radius:20px;padding:20px;background:#20303e;margin:14px 0 26px}
+section{border-radius:20px;padding:20px;background:#20303e;margin:14px 0 26px}
 input,button{color:inherit;font:inherit;min-height:44px;border:0;border-radius:12px;padding:8px 14px;background:#304555;max-width:100%}
 button{cursor:pointer;font-weight:600}button:hover{background:#426075}button:disabled{opacity:.45;cursor:default}
 .primary{background:#83e7cf;color:#092632}.primary:hover{background:#a1ffe7}
@@ -22,12 +22,9 @@ small,#by,#count{color:#bfceda;display:block;font-weight:400}
 #list .row{border-bottom:1px solid #283644;padding:6px 0}
 .song{flex:1;text-align:left;background:transparent;overflow-wrap:anywhere}
 #search{width:100%;margin:10px 0}#volume{max-width:200px}
-nav{margin:14px 0}#code{text-transform:uppercase}
+nav{margin:14px 0}
 </style>
 <header><h1>Amp Remote</h1><span id="status" role="status"></span></header>
-<form id="pair"><p>Enter the access code shown under Remote on the player.</p>
-<div class="row"><input id="code" aria-label="Access code" autocomplete="off" spellcheck="false" required>
-<button class="primary">Connect</button></div></form>
 <main hidden id="main">
 <section>
 <h2 id="title"></h2><div id="by"></div>
@@ -39,20 +36,13 @@ nav{margin:14px 0}#code{text-transform:uppercase}
 <header><h2>Library</h2><span id="count"></span></header>
 <input type="search" id="search" maxlength="64" aria-label="Search library" placeholder="Search songs, artists or albums">
 <div id="list"></div>
-<nav><button id="back">Back</button><button id="disconnect">Disconnect</button><button id="more">More</button></nav>
+<nav><button id="back">Back</button><button id="more">More</button></nav>
 </main>
 <script>
 const el = id => document.getElementById(id);
-let code='', offset=0, version=0, total=-1, current=0, timer, searchTimer;
-function disconnect(){
-  clearTimeout(timer); version++; code=''; total=-1; offset=0; el('search').value='';
-  el('main').hidden=true; el('pair').hidden=false; el('list').replaceChildren();
-}
+let offset=0, version=0, total=-1, current=0, timer, searchTimer;
 async function api(path,method='GET'){
-  const key=code;
-  const r=await fetch('/v1/'+path,{method,headers:{Authorization:'Bearer '+key}});
-  if(key!==code) throw Error('Disconnected');
-  if(r.status===401){disconnect(); throw Error('Check the access code')}
+  const r=await fetch('/v1/'+path,{method,headers:{'X-Amp-Remote':'1'}});
   if(!r.ok) throw Error('Request failed ('+r.status+')');
   if(method==='GET') return r.json();
 }
@@ -99,10 +89,9 @@ async function browse(start){
 }
 async function refresh(){
   clearTimeout(timer);
-  if(!code)return;
   try{
     const s=await api('state');
-    el('pair').hidden=true; el('main').hidden=false; el('status').textContent=s.state;
+    el('main').hidden=false; el('status').textContent=s.state;
     el('title').textContent=s.track?s.track.title:'Ready to play';
     el('by').textContent=s.track?detail(s.track):'Choose a song from the library';
     el('elapsed').textContent=time(s.positionMs); el('length').textContent=time(s.durationMs);
@@ -115,15 +104,9 @@ async function refresh(){
     if(total!==s.count){total=s.count;browse(offset>=total?0:offset)}
   }catch(e){report(e)}
   clearTimeout(timer);
-  if(code)timer=setTimeout(refresh,1300);
+  timer=setTimeout(refresh,1300);
 }
-el('pair').onsubmit=e=>{
-  e.preventDefault();
-  code=el('code').value.toUpperCase().replace(/\s/g,'');
-  if(!code){el('status').textContent='Enter an access code';return}
-  el('code').value=''; refresh()
-};
-el('disconnect').onclick=()=>{disconnect();el('status').textContent=''};
+refresh();
 el('seek').onchange=e=>action('seek/'+e.target.value);
 el('volume').onchange=e=>action('volume/'+e.target.value);
 for(const b of document.querySelectorAll('[data-action]'))b.onclick=()=>action(b.dataset.action);

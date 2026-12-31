@@ -20,6 +20,7 @@ namespace amp {
 
 namespace {
 const char* kSignature = "application/x-vnd.Amp";
+const uint32 kReceiveStream = 'aRcv';
 const int kScannerVersion = 3; // 2: lossless flag and estimated bit rates; 3: FLAC in MP4 is lossless
 
 // The app used to be called TasAmp. Move the old user data over once so the
@@ -108,12 +109,22 @@ AmpApp::AmpApp()
         return fImages->PathFor(key);
     };
     fSharing.reset(new Sharing(*fLibrary, [this] { return fPlayer->Snapshot(); },
-        [this](Sharing::Action action, int64_t value) {
+        [this](Sharing::Action action, int64_t value, const std::string& expected) {
             BMessage control(kMsgSharedControl);
             control.AddInt32("action", action);
             control.AddInt64("value", value);
+            control.AddString("stream", expected.c_str());
             return fController.SendMessage(&control, (BHandler*)nullptr, 0) == B_OK;
         }));
+    fSharing->onStream = [this](const peer::Stream& stream) {
+        std::lock_guard<std::mutex> lock(fStreamMutex);
+        bool pending = !fPending.id.empty();
+        fPending = stream;
+        if (pending || PostMessage(kReceiveStream) == B_OK)
+            return true;
+        fPending = {};
+        return false;
+    };
     fScanner.reset(new Scanner(*fLibrary, *fImages));
     fMiniDisc.reset(new MiniDiscManager());
     fScanner->onProgress = [this](const std::string& text, bool done) {
@@ -192,6 +203,15 @@ bool AmpApp::QuitRequested()
 void AmpApp::MessageReceived(BMessage* message)
 {
     switch (message->what) {
+        case kReceiveStream: {
+            peer::Stream stream;
+            {
+                std::lock_guard<std::mutex> lock(fStreamMutex);
+                std::swap(stream, fPending);
+            }
+            fPlayer->Receive(std::move(stream), *fImages, *fSharing);
+            break;
+        }
         case kMsgSettingsChanged:
             ApplySettingsChanged();
             break;

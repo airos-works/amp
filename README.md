@@ -21,10 +21,12 @@ Install with `pkgman install <file>`. Haiku SDK: x86_64 hrev60207-5101-gb4cf3beb
 - **Round Player** fills the Waveshare WS070Round with album art, large track
   details, a seek bar and touch controls. On another desktop screen, use the
   Round Player button or Command+D. Escape returns to the library.
-- **Amp Remote** lets a phone or computer browse the library and control the
-  player. On a trusted LAN, tap **Remote → Start sharing**, then open the displayed
-  address in a browser and enter the code. Sharing starts off and uses unencrypted
-  HTTP. See [setup, discovery and the v1 API](docs/REMOTE.md).
+- **Amp Remote** lets another Amp stream songs to this player. On a trusted LAN,
+  tap **Remote → Start sharing** in Round Player, then choose the player beside
+  the volume control in the sending Amp. Open the displayed address in a browser
+  to search and play the receiver's library. Sharing starts off. Anyone on the
+  same IPv4 subnet can connect without a PIN while sharing is on. HTTP is
+  unencrypted. See [setup, discovery and the v1 API](docs/REMOTE.md).
 - Local library scanned from configurable folders; tags read with TagLib, durations from the
   Media Kit when tags carry none, embedded and folder artwork picked up during the scan.
   Folders are listed and files are read by up to eight workers at once, each file in a few
@@ -61,7 +63,7 @@ Install with `pkgman install <file>`. Haiku SDK: x86_64 hrev60207-5101-gb4cf3beb
   over a small RFCOMM implementation of its own. See `docs/LABELS.md`.
 - Sonos, AirPlay 2 and Google Cast: the button right of the volume (after iTunes' AirPlay
   button, in the touch view's bar too) lists this computer and the speakers on the network:
-  Sonos rooms, AirPlay 2 receivers (HomePods, Apple TVs, Macs) and Cast devices
+  other Amp players, Sonos rooms, AirPlay 2 receivers (HomePods, Apple TVs, Macs) and Cast devices
   (Chromecasts, Google and Nest speakers). The list is searched in the background and shows
   at once; a speaker that answers more than one way is listed once (Sonos first). Choosing a room moves the
   playing song there from where it was, with a spinner on the button while it connects; the

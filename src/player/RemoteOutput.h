@@ -1,4 +1,4 @@
-// Playback on a speaker on the network: a Sonos room (SonosOutput), an AirPlay receiver
+// Playback on a speaker on the network: another Amp, a Sonos room (SonosOutput), an AirPlay receiver
 // (AirPlayOutput) or a Google Cast device (CastOutput). Each runs a worker thread of its own
 // that makes the network calls in order (they wait on the network, so neither the window nor
 // the player ever does) and follows what the speaker plays. What it learns goes to the
@@ -30,6 +30,8 @@ enum RemoteEvent {
     kRemoteFailed,      // the speaker cannot be reached (any more): "error"
     kRemoteLoaded,      // a song went over: "generation", "initial" bool, "ok" bool, "error"
     kRemoteTransport,   // paused, resumed or stopped from elsewhere: "generation", "state"
+    kRemoteNext,        // the other Amp asked to skip within our queue
+    kRemotePrevious,
     kRemoteVolume,      // the volume changed from elsewhere: "volume" float
     kRemoteError,       // the speaker refused a call (it is still there): "error"
 };
@@ -59,7 +61,7 @@ public:
     virtual void Release(bool stopPlayback, bool wait) = 0;
 
     // The output for a device, by its kind. `server` serves the songs to speakers that
-    // fetch them (Sonos, Cast).
+    // fetch them (Amp, Sonos, Cast).
     static std::unique_ptr<RemoteOutput> Create(const RemoteDevice& device,
         const std::shared_ptr<MediaServer>& server, const BMessenger& control, int32 session);
 
@@ -67,8 +69,8 @@ public:
     static void AddDevice(BMessage& message, const RemoteDevice& device);
     static std::vector<RemoteDevice> Devices(const BMessage& message);
 
-    // kMsgSpeakersFound's "source": the Sonos search, or the mDNS one (AirPlay and Cast).
-    enum { kSourceSonos = 0, kSourceNetwork = 1, kSourceCount = 2 };
+    // kMsgSpeakersFound's "source": Sonos, mDNS (AirPlay and Cast), or Amp.
+    enum { kSourceSonos = 0, kSourceNetwork = 1, kSourceAmp = 2, kSourceCount = 3 };
     // Looks for speakers on threads of their own; each search sends kMsgSpeakersFound to
     // `target` when it is done.
     static void StartDiscovery(const BMessenger& target);

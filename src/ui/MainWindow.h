@@ -10,6 +10,7 @@
 #include "TrackListView.h"
 #include "core/Model.h"
 #include "player/Messages.h"
+#include "player/RemoteOutput.h"
 #include <Button.h>
 #include <GroupView.h>
 #include <CardLayout.h>
@@ -102,9 +103,9 @@ private:
     OutputChoices Choices() const;
     void UpdateOutputPicker();
     // what each search (RemoteOutput::kSource...) found last, and why it failed
-    std::vector<RemoteDevice> fFound[2];
-    BString fSearchError[2];
-    bool fSearched[2] = {false, false};
+    std::vector<RemoteDevice> fFound[RemoteOutput::kSourceCount];
+    BString fSearchError[RemoteOutput::kSourceCount];
+    bool fSearched[RemoteOutput::kSourceCount] = {};
     int32 fSearchesRunning = 0;
     BMessenger fOutputPicker;
     bigtime_t fOutputPickerClosedAt = 0;

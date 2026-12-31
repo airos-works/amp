@@ -1,5 +1,6 @@
 // Amp Remote v1. The browser and other controllers use the same LAN API.
 #pragma once
+#include "AmpPeer.h"
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -16,27 +17,28 @@ public:
         std::string state;
         int64_t track, position, duration;
         float volume;
+        std::string stream, request; // remote song and queue action requested at this end
+        bool receiving = true;
     };
     enum Action { Play, Pause, Previous, Next, StopPlayback, Seek, Volume, PlayTrack, QueueTrack };
-    using Control = std::function<bool(Action, int64_t)>;
+    using Control = std::function<bool(Action, int64_t, const std::string&)>;
 
     Sharing(Library& library, std::function<Playback()> status, Control control);
     ~Sharing();
-    bool Start(std::string& error, int port = 8790);
+    bool Start(std::string& error, int port = peer::kPort);
     void Stop();
     bool Running() const { return fRunning; }
     int Port() const { return fPort; }
-    const std::string& Code() const { return fCode; }
+    std::function<bool(const peer::Stream&)> onStream;
     std::string Address() const;
 
 private:
     void Run();
-    std::string Respond(const std::string& request);
+    std::string Respond(const std::string& request, const std::string& sender, const std::string& local);
 
     Library& fLibrary;
     std::function<Playback()> fStatus;
     Control fControl;
-    std::string fCode;
     int fSocket = -1;
     int fPort = 0;
     std::atomic<bool> fRunning{false};

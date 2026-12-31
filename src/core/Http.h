@@ -22,6 +22,9 @@ public:
     // attempt gives up after `connectSeconds`.
     static HttpResponse Post(const std::string& url, const std::string& body,
         const std::vector<std::string>& headers, int timeoutSeconds = 5, int connectSeconds = 3);
+    // Direct, bounded requests to an Amp peer. Never follow redirects or use a proxy.
+    static HttpResponse Peer(const std::string& url, const std::vector<std::string>& headers,
+        bool post, size_t limit = 65536);
     static std::string UrlEncode(const std::string& text);
     static std::string UserAgent();
 };

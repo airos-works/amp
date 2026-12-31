@@ -1,4 +1,5 @@
 #include "MediaServer.h"
+#include "AmpPeer.h"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
@@ -141,9 +142,39 @@ std::string MediaServer::Publish(const std::string& path)
     return urlPath;
 }
 
-std::string MediaServer::Lookup(const std::string& urlPath)
+std::string MediaServer::PublishFor(const std::string& path, const std::string& receiver)
+{
+    std::string token = peer::NewId();
+    if (path.empty() || receiver.empty() || token.empty())
+        return {};
+    std::string extension = Extension(path);
+    std::string url = "/amp/" + token.substr(0, 16) + "/1";
+    if (!extension.empty() && extension.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == std::string::npos)
+        url += "." + extension;
+    std::lock_guard<std::mutex> lock(fMutex);
+    fLinks[url] = {path, receiver};
+    return url;
+}
+
+void MediaServer::Retire(const std::string& urlPath)
 {
     std::lock_guard<std::mutex> lock(fMutex);
+    fLinks.erase(urlPath);
+}
+
+std::string MediaServer::Lookup(const std::string& urlPath, int client)
+{
+    std::lock_guard<std::mutex> lock(fMutex);
+    auto link = fLinks.find(urlPath);
+    if (link != fLinks.end()) {
+        sockaddr_in address{};
+        socklen_t length = sizeof(address);
+        char host[INET_ADDRSTRLEN];
+        if (getpeername(client, (sockaddr*)&address, &length) != 0
+            || !inet_ntop(AF_INET, &address.sin_addr, host, sizeof(host)) || link->second.receiver != host)
+            return {};
+        return link->second.path;
+    }
     auto found = fFiles.find(urlPath);
     return found == fFiles.end() ? std::string() : found->second;
 }
@@ -236,7 +267,7 @@ void MediaServer::Serve(int client)
         SendStatus(client, "405 Method Not Allowed");
         return;
     }
-    std::string path = Lookup(urlPath);
+    std::string path = Lookup(urlPath, client);
     FILE* file = path.empty() ? nullptr : fopen(path.c_str(), "rb");
     if (!file) {
         SendStatus(client, "404 Not Found");

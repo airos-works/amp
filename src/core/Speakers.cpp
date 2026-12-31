@@ -44,6 +44,7 @@ std::string ProtocolName(RemoteDevice::Kind kind)
         case RemoteDevice::kSonos: return "Sonos";
         case RemoteDevice::kAirPlay: return "AirPlay";
         case RemoteDevice::kCast: return "Google Cast";
+        case RemoteDevice::kAmp: return "Amp";
     }
     return std::string();
 }

@@ -296,8 +296,17 @@ void Library::IndexTrack(Track& track)
         artist.albumIds.push_back(albumId);
 }
 
+void Library::SetIncoming(Track track)
+{
+    std::lock_guard<std::recursive_mutex> lock(fMutex);
+    fIncoming = std::move(track);
+    fIncoming.id = kIncoming;
+}
+
 const Track* Library::TrackById(int64_t id) const
 {
+    if (id == kIncoming && fIncoming.id)
+        return &fIncoming;
     auto it = fTracks.find(id);
     return it == fTracks.end() ? nullptr : &it->second;
 }

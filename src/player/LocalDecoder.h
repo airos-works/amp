@@ -18,6 +18,8 @@ public:
     ~LocalDecoder();
 
     bool Open(const std::string& path, std::string& error);
+    // Takes ownership of an already opened media file.
+    bool Open(BMediaFile* file, std::string& error);
     void Start();
     void Stop();              // stops decoding and closes the file
     bool IsOpen() const { return fFile != nullptr; }

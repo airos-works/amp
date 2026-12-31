@@ -1333,7 +1333,10 @@ void MainWindow::FindSpeakers()
 
 std::vector<RemoteDevice> MainWindow::Speakers() const
 {
-    return speakers::Merge(fFound[RemoteOutput::kSourceSonos], fFound[RemoteOutput::kSourceNetwork]);
+    auto devices = fFound[RemoteOutput::kSourceNetwork];
+    const auto& amps = fFound[RemoteOutput::kSourceAmp];
+    devices.insert(devices.end(), amps.begin(), amps.end());
+    return speakers::Merge(fFound[RemoteOutput::kSourceSonos], devices);
 }
 
 OutputChoices MainWindow::Choices() const
@@ -1480,6 +1483,9 @@ BString MainWindow::QualityFor(int64_t trackId)
 void MainWindow::SharedControl(BMessage* message)
 {
     Player& player = App()->GetPlayer();
+    const char* expected = message->GetString("stream", "");
+    if (!App()->Remote().Running() || (*expected && player.Snapshot().stream != expected))
+        return; // The receiver changed songs while this message was pending.
     int64 value = message->GetInt64("value", 0);
     switch (message->GetInt32("action", -1)) {
         case Sharing::Play:

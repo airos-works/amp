@@ -28,6 +28,10 @@ public:
     // ("/amp/<token>/<n>.flac"); the URL is http://<address>:<Port()><that>.
     std::string Publish(const std::string& path);
 
+    // Short-lived links for a single Amp receiver. Retire them when its song changes.
+    std::string PublishFor(const std::string& path, const std::string& receiver);
+    void Retire(const std::string& urlPath);
+
     // The MIME type a speaker is told for a file, from its name (or its first bytes).
     static std::string MimeTypeFor(const std::string& path);
 
@@ -37,7 +41,7 @@ public:
 private:
     void AcceptLoop();
     void Serve(int client);
-    std::string Lookup(const std::string& urlPath);
+    std::string Lookup(const std::string& urlPath, int client);
 
     int fListen = -1;
     int fPort = 0;
@@ -49,6 +53,8 @@ private:
     int fActive = 0;                       // connections being served
     std::map<std::string, std::string> fFiles;   // url path -> file
     std::map<std::string, std::string> fByFile;  // file -> url path
+    struct Link { std::string path, receiver; };
+    std::map<std::string, Link> fLinks;
     int fNext = 1;
     std::atomic<int> fRequests{0};
 };

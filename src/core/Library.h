@@ -34,6 +34,9 @@ public:
     std::function<void()> onChanged;
 
     // ---- read access (hold a Locker while using returned pointers) ----
+    // One transient record for Now Playing, never indexed or written to SQLite.
+    static constexpr int64_t kIncoming = -1;
+    void SetIncoming(Track track);
     const Track* TrackById(int64_t id) const;
     const Album* AlbumById(int64_t id) const;
     const Artist* ArtistById(int64_t id) const;
@@ -81,6 +84,7 @@ private:
     sqlite3* fDb = nullptr;
     mutable std::recursive_mutex fMutex;
 
+    Track fIncoming;
     std::unordered_map<int64_t, Track> fTracks;
     std::unordered_map<std::string, int64_t> fTrackByUri;
     std::unordered_map<int64_t, Album> fAlbums;

@@ -19,13 +19,18 @@ LocalDecoder::~LocalDecoder()
 
 bool LocalDecoder::Open(const std::string& path, std::string& error)
 {
-    Stop();
     entry_ref ref;
     if (get_ref_for_path(path.c_str(), &ref) != B_OK) {
         error = "file not found";
         return false;
     }
-    fFile = new BMediaFile(&ref);
+    return Open(new BMediaFile(&ref), error);
+}
+
+bool LocalDecoder::Open(BMediaFile* file, std::string& error)
+{
+    Stop();
+    fFile = file;
     if (fFile->InitCheck() != B_OK) {
         error = "unsupported file format";
         CloseFile();

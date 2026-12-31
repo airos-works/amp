@@ -11,7 +11,6 @@
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
-#include <openssl/rand.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -90,15 +89,6 @@ bool Sharing::Start(std::string& error, int port)
 {
     if (Running())
         return true;
-    unsigned char random[12];
-    if (RAND_bytes(random, sizeof(random)) != 1) {
-        error = "Could not generate an access code";
-        return false;
-    }
-    fCode.clear();
-    for (unsigned char b : random)
-        fCode += "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b & 31];
-
     signal(SIGPIPE, SIG_IGN);
     fSocket = socket(AF_INET, SOCK_STREAM, 0);
     int yes = 1;
@@ -128,7 +118,6 @@ void Sharing::Stop()
     if (fSocket >= 0)
         close(fSocket);
     fSocket = -1;
-    fCode.clear();
 }
 
 std::string Sharing::Address() const
@@ -149,15 +138,12 @@ void Sharing::Run()
         close(udp);
         udp = -1;
     }
-    char host[256] = {};
-    gethostname(host, sizeof(host) - 1);
-    std::string announcement = Json({{"service", "amp"}, {"version", 1}, {"port", fPort},
-        {"name", host}}).dump(-1, ' ', false, Json::error_handler_t::replace);
+    std::string announcement = peer::Announcement(fPort);
 
     // One poll loop bounds connections and memory even when browsers open idle sockets.
     using Clock = std::chrono::steady_clock;
     struct Client {
-        std::string input, output;
+        std::string input, output, sender, local;
         size_t sent = 0;
         Clock::time_point deadline = Clock::now() + std::chrono::seconds(5);
     };
@@ -173,7 +159,9 @@ void Sharing::Run()
         if (sockets[1].revents & POLLIN) {
             socklen_t len = sizeof(addr);
             ssize_t n = recvfrom(udp, buffer, sizeof(buffer), 0, (sockaddr*)&addr, &len);
-            if (n > 0 && std::string(buffer, n) == "AMP/1 DISCOVER")
+            char host[INET_ADDRSTRLEN];
+            if (n > 0 && std::string(buffer, n) == peer::kQuery
+                && inet_ntop(AF_INET, &addr.sin_addr, host, sizeof(host)) && peer::LocalAddress(host))
                 sendto(udp, announcement.data(), announcement.size(), 0, (sockaddr*)&addr, len);
         }
         for (size_t i = sockets.size(); i-- > 2;) {
@@ -187,7 +175,7 @@ void Sharing::Run()
                     if (c.input.size() > 8192)
                         done = true;
                     else if (c.input.find("\r\n\r\n") != std::string::npos) {
-                        c.output = Respond(c.input);
+                        c.output = Respond(c.input, c.sender, c.local);
                         s.events = POLLOUT;
                     }
                 } else
@@ -207,13 +195,20 @@ void Sharing::Run()
             }
         }
         if (sockets[0].revents & POLLIN) {
-            int fd = accept(fSocket, nullptr, nullptr);
+            socklen_t length = sizeof(addr);
+            int fd = accept(fSocket, (sockaddr*)&addr, &length);
             if (fd >= 0) {
-                if (sockets.size() >= 18 || !NonBlocking(fd))
+                char host[INET_ADDRSTRLEN], local[INET_ADDRSTRLEN];
+                if (sockets.size() >= 18 || !NonBlocking(fd)
+                    || !inet_ntop(AF_INET, &addr.sin_addr, host, sizeof(host)) || !peer::LocalAddress(host)
+                    || getsockname(fd, (sockaddr*)&addr, &length) != 0
+                    || !inet_ntop(AF_INET, &addr.sin_addr, local, sizeof(local))) {
                     close(fd);
-                else {
+                } else {
                     sockets.push_back({fd, POLLIN, 0});
                     clients.emplace_back();
+                    clients.back().sender = host;
+                    clients.back().local = local;
                 }
             }
         }
@@ -223,7 +218,8 @@ void Sharing::Run()
             close(sockets[i].fd);
 }
 
-std::string Sharing::Respond(const std::string& request)
+std::string Sharing::Respond(const std::string& request, const std::string& sender,
+    const std::string& local)
 {
     size_t end = request.find("\r\n");
     std::string line = request.substr(0, end);
@@ -232,24 +228,51 @@ std::string Sharing::Respond(const std::string& request)
         return Response("400 Bad Request");
     std::string method = line.substr(0, first);
     std::string path = line.substr(first + 1, last - first - 1);
-    if (method == "GET" && path == "/")
-        return Response("200 OK", kRemotePage, "text/html; charset=utf-8");
-
-    bool authorized = false;
+    // Only serve our numeric address. An unrelated web page cannot set the
+    // custom header cross-origin without a preflight (which we do not allow).
+    const std::string authority = local + ":" + std::to_string(fPort);
+    bool client = false;
+    std::string host, stream, expected;
     for (size_t at = end + 2; (end = request.find("\r\n", at)) != at; at = end + 2) {
         std::string header = request.substr(at, end - at);
-        if (ToLower(header.substr(0, 14)) == "authorization:")
-            authorized = header.substr(14) == " Bearer " + fCode;
+        size_t sep = header.find(':');
+        if (sep == std::string::npos)
+            return Response("400 Bad Request");
+        std::string name = ToLower(header.substr(0, sep));
+        std::string value = header.substr(sep + 1);
+        value.erase(0, value.find_first_not_of(" \t"));
+        if (name == "host") host = value;
+        if (name == "x-amp-remote") client = value == "1";
+        if (name == "x-amp-stream") stream = value;
+        if (name == "x-amp-current") expected = value;
+        if (name == "origin" && value != "http://" + authority)
+            return Response("403 Forbidden");
     }
-    if (!authorized)
-        return Response("401 Unauthorized");
+    if (host != authority)
+        return Response("403 Forbidden");
+    if (method == "GET" && path == "/")
+        return Response("200 OK", kRemotePage, "text/html; charset=utf-8");
+    if (!client)
+        return Response("403 Forbidden");
+    if (method == "POST" && path == "/v1/stream") {
+        peer::Stream incoming;
+        if (!incoming.Decode(stream, sender))
+            return Response("400 Bad Request");
+        if (!onStream || !fStatus().receiving)
+            return Response("409 Conflict");
+        return Response(onStream(incoming) ? "202 Accepted" : "503 Service Unavailable");
+    }
+    if (!expected.empty() && expected != fStatus().stream)
+        return Response("409 Conflict");
 
     if (method == "GET" && path == "/v1/state") {
         Playback state = fStatus();
         Library::Locker lock(fLibrary);
         return Result({{"state", state.state}, {"track", Metadata(fLibrary.TrackById(state.track))},
             {"positionMs", state.position}, {"durationMs", state.duration},
-            {"volume", state.volume}, {"count", fLibrary.IndexedTrackCount()}});
+            {"volume", state.volume}, {"count", fLibrary.IndexedTrackCount()},
+            {"instance", peer::Instance()}, {"stream", state.stream}, {"request", state.request},
+            {"receiving", state.receiving && (bool)onStream}});
     }
     if (method == "GET" && path.substr(0, path.find('?')) == "/v1/tracks") {
         int64_t offset = 0;
@@ -296,7 +319,7 @@ std::string Sharing::Respond(const std::string& request)
             }
         } else if (path != route)
             continue;
-        return Response(fControl(action, value) ? "202 Accepted" : "503 Service Unavailable");
+        return Response(fControl(action, value, expected) ? "202 Accepted" : "503 Service Unavailable");
     }
     return Response("404 Not Found");
 }

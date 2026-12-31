@@ -17,7 +17,9 @@
 
 namespace amp {
 
+class AmpInput;
 class Library;
+class ImageCache;
 class MediaServer;
 
 class Player {
@@ -33,6 +35,8 @@ public:
     void Shutdown();
 
     void PlayTracks(const std::vector<int64_t>& trackIds, int startIndex);
+    void Receive(peer::Stream stream, ImageCache& images, const Sharing& sharing);
+    void StopReceiving();
     void PlayPause();
     void Stop();
     void Next();
@@ -74,6 +78,7 @@ public:
 
 private:
     void StartCurrent();
+    void EndStream(const char* request);
     void StartLocal(int64_t trackId, const std::string& path, int64_t startMs = 0, bool play = true);
     void StartRemote(int64_t trackId, int64_t startMs, bool play, bool initial);
     void DisconnectLocked(bool resume, const std::string& error);
@@ -90,6 +95,8 @@ private:
     BMessenger fTarget;
     BMessenger fControl;
     AudioOutput fOutput;
+    std::unique_ptr<AmpInput> fInput;
+    std::string fStream, fStreamRequest;
     LocalDecoder fDecoder;
     PlayQueue fQueue;
     std::recursive_mutex fMutex;

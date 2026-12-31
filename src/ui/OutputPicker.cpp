@@ -315,7 +315,10 @@ private:
             small.SetSize(fFont.Size() * 0.9f);
             SetFont(&small);
             BString label = speakers::KindLabel(*device).c_str();
-            float labelWidth = std::min(small.StringWidth(label.String()), (right.left - iconRect.right) * 0.45f);
+            // Let the model or Amp address use the space left by a short name.
+            float available = nameRight - iconRect.right - 22;
+            float labelWidth = std::min(small.StringWidth(label.String()),
+                std::max(available * 0.45f, available - fFont.StringWidth(device->name.c_str()) - 5));
             SetHighColor(hot ? text : colors.listSecondaryText);
             DrawTruncated(this, label.String(), BRect(nameRight - labelWidth, row.top, nameRight, row.bottom),
                 B_ALIGN_RIGHT, 0);

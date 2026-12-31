@@ -156,14 +156,13 @@ void RoundView::DrawRemote()
     Label("Amp Remote", Box(270, 94, 330, 44), 35, true, kWhite);
     if (enabled) {
         Label(fAddress.c_str(), Box(270, 155, 430, 36), 26, true, kWhite);
-        std::string code = App()->Remote().Code();
-        code.insert(8, " ");
-        code.insert(4, " ");
-        Label(code.c_str(), Box(270, 208, 460, 42), 34, true, kMint);
-        Label("Enter this code in your browser", Box(270, 252, 440, 32), 20, false, kSoft);
+        BString name("Choose ");
+        name << peer::Name().c_str() << " in Amp";
+        Label(name, Box(270, 209, 460, 38), 27, true, kMint);
+        Label("or open the address in a browser", Box(270, 250, 440, 32), 20, false, kSoft);
     } else {
-        Label("Browse music and control playback", Box(270, 161, 430, 32), 22, false, kWhite);
-        Label("from another device on your network.", Box(270, 195, 456, 32), 22, false, kWhite);
+        Label("Anyone on this network can browse", Box(270, 161, 430, 32), 22, false, kWhite);
+        Label("your library and control playback.", Box(270, 195, 456, 32), 22, false, kWhite);
         Label(fError.empty() ? "Use only on a trusted network" : fError.c_str(),
             Box(270, 248, 440, 32), 20, false, kMint);
     }
@@ -334,9 +333,10 @@ void RoundView::MouseUp(BPoint where)
             break;
         case Enable:
             fError.clear();
-            if (remote.Running())
+            if (remote.Running()) {
                 remote.Stop();
-            else if (remote.Start(fError))
+                App()->GetPlayer().StopReceiving();
+            } else if (remote.Start(fError))
                 fAddress = remote.Address();
             Invalidate();
             break;

@@ -1,4 +1,4 @@
-// The speakers Amp can play on besides this computer: Sonos rooms, AirPlay receivers and
+// The speakers Amp can play on besides this computer: other Amp players, Sonos rooms, AirPlay and
 // Google Cast devices. One list for the picker, built from what each search found, with a
 // device that answers to more than one protocol listed once. Portable C++.
 #pragma once
@@ -14,9 +14,9 @@ struct Service;
 }
 
 struct RemoteDevice {
-    enum Kind { kSonos = 0, kAirPlay = 1, kCast = 2 };
+    enum Kind { kSonos = 0, kAirPlay = 1, kCast = 2, kAmp = 3 };
     Kind kind = kSonos;
-    // Unique across kinds: RINCON_... (Sonos), AIRPLAY_<device id>, CAST_<id>.
+    // Unique across kinds: RINCON_... (Sonos), AIRPLAY_<device id>, CAST_<id>, AMP_<instance>.
     std::string uuid;
     std::string name;              // the room or the device's own name
     std::string host;              // its address; for Sonos the room's own player (its volume)
@@ -26,7 +26,7 @@ struct RemoteDevice {
     std::string coordinatorUuid;
     std::string coordinatorHost;
     int coordinatorPort = 1400;
-    // AirPlay and Cast
+    // Amp, AirPlay and Cast
     std::string model;             // what it is, as people call it ("HomePod mini"), or empty
     std::string deviceId;          // AirPlay: the device ID (a MAC address); Cast: its id
     uint64_t features = 0;         // AirPlay: the features bit field

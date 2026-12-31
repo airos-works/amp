@@ -8,10 +8,17 @@ namespace amp {
 
 namespace {
 
+struct Body {
+    std::string& data;
+    size_t limit;
+};
+
 size_t WriteBody(char* ptr, size_t size, size_t nmemb, void* userdata)
 {
-    std::string* body = static_cast<std::string*>(userdata);
-    body->append(ptr, size * nmemb);
+    Body& body = *static_cast<Body*>(userdata);
+    if (size * nmemb > body.limit - body.data.size())
+        return 0;
+    body.data.append(ptr, size * nmemb);
     return size * nmemb;
 }
 
@@ -31,7 +38,7 @@ const char* CaBundle()
 }
 
 HttpResponse Perform(const std::string& url, const std::vector<std::string>& headers, int timeoutSeconds,
-    const std::string* postBody = nullptr, int connectSeconds = 10)
+    const std::string* postBody = nullptr, int connectSeconds = 10, size_t limit = 0)
 {
     HttpResponse response;
     CURL* curl = curl_easy_init();
@@ -43,7 +50,11 @@ HttpResponse Perform(const std::string& url, const std::vector<std::string>& hea
     for (const std::string& h : headers)
         list = curl_slist_append(list, h.c_str());
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    Body body{response.body, limit ? limit : SIZE_MAX};
+    if (limit)
+        curl_easy_setopt(curl, CURLOPT_PROXY, "");
+    else
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)timeoutSeconds);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, (long)connectSeconds);
@@ -51,7 +62,7 @@ HttpResponse Perform(const std::string& url, const std::vector<std::string>& hea
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(curl, CURLOPT_USERAGENT, Http::UserAgent().c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteBody);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
     if (const char* ca = CaBundle())
         curl_easy_setopt(curl, CURLOPT_CAINFO, ca);
     if (list)
@@ -95,6 +106,14 @@ HttpResponse Http::Post(const std::string& url, const std::string& body,
 {
     GlobalInit();
     return Perform(url, headers, timeoutSeconds, &body, connectSeconds);
+}
+
+HttpResponse Http::Peer(const std::string& url, const std::vector<std::string>& headers,
+    bool post, size_t limit)
+{
+    GlobalInit();
+    std::string empty;
+    return Perform(url, headers, 4, post ? &empty : nullptr, 2, limit);
 }
 
 std::string Http::UrlEncode(const std::string& text)

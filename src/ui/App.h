@@ -10,6 +10,7 @@
 #include "player/Player.h"
 #include <Application.h>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace amp {
@@ -56,6 +57,8 @@ private:
     std::unique_ptr<Player> fPlayer;
     std::unique_ptr<Scanner> fScanner;
     std::unique_ptr<MiniDiscManager> fMiniDisc;
+    std::mutex fStreamMutex;
+    peer::Stream fPending;
     BMessenger fController;
     std::unique_ptr<Sharing> fSharing;
     MainWindow* fWindow = nullptr;
